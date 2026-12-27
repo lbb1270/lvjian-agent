@@ -43,8 +43,9 @@ const starts = saved.starts || {};
 let modelInfo = null;
 let useModel = null;
 let preparing = null;
-let webActive = webModel.saved;
-const engineLabel=()=>webActive?'AI 对话':useModel?'模型辅助':webModel.enabled?'基础对话':'本地检索';
+// A cached writing model is never needed to start or resume a site lookup.
+let webActive = false;
+const engineLabel=()=>webActive?'AI 对话':useModel?'模型辅助':webModel.enabled?'站内问答':'本地检索';
 const officialPage='https://lbb1270.github.io/lvjian-agent/';
 let pending = null;
 let evidence = criteria.map((criterion, index) => criterion.evidence.map((_, item) => Boolean(saved.evidence?.[index]?.[item])));
@@ -111,7 +112,7 @@ function out(url,name){ return `<a class="link" href="${esc(url)}" target="_blan
 function sidebar(){
   return `<div class="brand">${icon('logo')}<div class="brand-text"><b>绿建大师</b><small class="mono">DESIGN DESK</small></div></div>
   <nav>${Object.entries(navs).map(([key,label],index) => act(`page:${key}`,`${icon(key)}<span class="nav-label">${label}</span><span class="nav-index mono">0${index + 1}</span>`,`nav${page === key ? ' active' : ''}`,page === key ? 'aria-current="page"' : '')).join('')}</nav>
-  <div class="foot"><span class="dot"></span><div><b>${webModel.enabled?'网页工作台':useModel?'模型辅助':'离线工作台'}</b><small class="mono">v1.6</small></div></div>`;
+  <div class="foot"><span class="dot"></span><div><b>${webModel.enabled?'网页工作台':useModel?'模型辅助':'离线工作台'}</b><small class="mono">v1.7</small></div></div>`;
 }
 function whoCards(cls=''){
   return `<div class="who-grid ${cls}">${ids.map(key => `<button class="who-card" data-act="who:${key}" aria-pressed="${who === key}">
@@ -248,7 +249,7 @@ function promptList(){
   if (kind()==='review') return ['我该先补哪一项证据？','怎样在平面图上标出保留结构？','夏季通风还缺哪些证据？'];
   if (page==='library') return ['这个案例的绿色策略是什么？','这个案例有哪些图纸？','哪些做法适合用在我的方案里？'];
   if (mode==='study') return ['比较波尔多与普雷特的扩建做法','关西机场的弧形屋顶如何引导气流？','甘多小学的剖面图'];
-  return [role().questions[0][1],'广州的西晒教室预算有限，怎样改善采光和通风？','对比甘多小学和 Roof-Roof House 的屋顶'];
+  return [role().name+'的设计原则有哪些？','哪座建筑借鉴了白蚁丘的通风原理？','比较甘多小学和绍尔格中学的降温做法'];
 }
 function emptyChat(){
   return `<section class="empty-chat">
@@ -260,7 +261,20 @@ function historyPanel(){
   const items = historyItems();
   return `<section class="history-panel"><div class="section"><div><span class="eyebrow">CONVERSATION HISTORY</span><h2>历史问答</h2></div></div>${items.length ? `<div class="history-list">${items.map(item => act(`history:${encodeURIComponent(item.key)}:${item.index}`,`<span>${esc(item.q)}</span><small>${esc(item.time || '')}</small>`,'history-item',historyThread === item.key && selectedTurn === item.index ? 'aria-current="true"' : '')).join('')}</div>` : '<p class="fine">当前还没有历史问答。</p>'}</section>`;
 }
+function noteSources(item){
+  return (item.sources||[]).map(dialogue.source).filter(Boolean);
+}
+function answerAuthor(item){
+  if(item.engine!=='站内问答')return who;
+  const references=new Set([...(item.sources||[]).map(s=>s.key),...(item.refs||[]).map(id=>ids.find(k=>projects[k].some(p=>p.id===id)))].filter(key=>roles[key]));
+  if(references.size===1)return [...references][0];
+  if(references.size>1||item.intent==='archive'||item.intent==='guide')return null;
+  return roles[item.context?.author]?item.context.author:who;
+}
 function replyLinks(item) {
+  const excerpts=noteSources(item);
+  const notes=excerpts.length?`<details class="excerpt"><summary>查阅站内依据 · ${excerpts.length} 条</summary>${excerpts.map(row=>
+    `<section><strong>${esc(row.name)} / ${esc(row.section)}</strong><p>${esc(row.text)}</p></section>`).join('')}</details>`:'';
   const sources=(item.refs || []).map(id=>{
     const project=dialogue.lookup(id);
     if (!project) return '';
@@ -272,20 +286,24 @@ function replyLinks(item) {
     const title=(group==='diagrams'?'原理示意 · ':'')+asset.title;
     return act(`zoom-asset:${id}:${group}:${i}`,`<img loading="lazy" src="${esc(asset.path)}" alt=""><span>${esc(title)}</span>${icon('expand')}`,'chat-figure');
   }).join('');
-  return (images?`<div class="chat-figures">${images}</div>`:'')+(sources?`<div class="citations">${sources}</div>`:'');
+  return notes+(images?`<div class="chat-figures">${images}</div>`:'')+(sources?`<div class="citations">${sources}</div>`:'');
 }
 function chatLog() {
   const list=messages();
   const waiting=pending?.key===thread();
   if (!list.length&&!waiting) return emptyChat();
   const last=list.at(-1);
-  const turns=list.map(item=>`<article class="message">
+  const turns=list.map(item=>{
+    const author=answerAuthor(item);
+    const picture=author?'images/architects/'+author+'.jpg':'images/desk-icon.svg';
+    return `<article class="message">
     <div class="question">${esc(item.q)}</div>
-    <div class="reply"><img class="reply-photo" src="images/architects/${who}.jpg" alt="">
-      <div class="reply-body"><span class="reply-label">${esc(role().name)} · ${esc(item.engine||'本地资料')}</span>
+    <div class="reply"><img class="reply-photo" src="${picture}" alt="">
+      <div class="reply-body"><span class="reply-label">${esc(author?roles[author].name:'绿建大师')} · ${esc(item.engine||'本地资料')}</span>
       <p>${esc(item.a)}</p>${replyLinks(item)}<small>${esc(item.time)}</small></div>
-    </div></article>`).join('');
-  const retry=webModel.supported&&!webActive&&['unmatched','creative','clarify'].includes(last?.intent);
+    </div></article>`;
+  }).join('');
+  const retry=webModel.supported&&!webActive&&last?.intent==='creative';
   const next=waiting?`<article class="message"><div class="question">${esc(pending.q)}</div>
       <div class="reply"><img class="reply-photo" src="images/architects/${who}.jpg" alt=""><div class="reply-body">
       <span class="reply-label">${esc(role().name)} · ${esc(engineLabel())}</span>
@@ -304,14 +322,20 @@ function composer(){
     messages().length?'继续追问，或输入另一个项目名…':'输入项目、设计难题或场地条件，可自由提问…';
   return `<form class="composer" data-form="chat"><img class="composer-photo" src="images/architects/${who}.jpg" alt=""><div class="composer-main">
     <textarea maxlength="1500" aria-label="输入问题" placeholder="${esc(placeholder)}">${esc(drafts[thread()] || '')}</textarea>
-    <div class="composer-bottom"><button class="engine-control" type="button" data-act="engine" aria-label="设置回答方式" ${pending?'disabled':''}>${engineLabel()} ⌄</button>${webModel.enabled&&!webActive?'<button class="ai-entry" type="button" data-act="engine">'+icon('spark')+'启用 AI</button>':'<small>Enter 发送　Shift + Enter 换行</small>'}
+    <div class="composer-bottom"><button class="engine-control" type="button" data-act="engine" aria-label="设置回答方式" ${pending?'disabled':''}>${engineLabel()} ⌄</button><small>Enter 发送　Shift + Enter 换行</small>
     <button class="send" type="submit" ${pending?'disabled':''}>发送 ${icon('arrow')}</button></div></div></form>`;
 }
-function dock(){ return `<div class="dock">${composer()}<p class="dock-note">${useModel?'模型回答请核对出处 · 不会上传图纸':webActive?'AI 在浏览器中运行 · 重要信息请核对出处':'对话保存在当前浏览器 · 建筑师角色为模拟解读'}</p></div>`; }
+function dock(){ return `<div class="dock">${composer()}<p class="dock-note">${useModel?'模型回答请核对出处 · 不会上传图纸':webActive?'AI 在浏览器中运行 · 重要信息请核对出处':navigator.onLine?'站内问答无需下载模型 · 对话保存在当前浏览器':'离线问答可用 · 仅可查看已缓存的图片'}</p></div>`; }
 function topbar(title,sub,tools=''){ return `<header class="bar"><div><h1>${esc(title)}</h1><small>${esc(sub)}</small></div><div class="tools">${tools}</div></header>`; }
 function ideaView(){
-  const webTip=webModel.enabled&&!webActive?act('engine',icon('spark')+'想自由聊天或写设计说明？启用 AI 对话 '+icon('arrow'),'ai-tip'):'';
-  return `<div class="body">${messages().length||pending?.key===thread()?'':`<section class="hero"><div class="eyebrow">${esc(role().focus)}</div><h1>今天想解决哪个设计问题？</h1><p class="lead">可以先说说你的想法，或直接查找和对比 ${Object.values(projects).flat().length} 个建筑案例。支持连续追问和放大看图。</p>${webTip}</section>`}${chatLog()}</div>`;
+  const all=Object.values(projects).flat();
+  const prompts=[
+    ['站内有哪些建筑师？',ids.length+' 组建筑师'],
+    ['列出全部案例',all.length+' 个案例'],
+    ['站内有几张图纸？',all.reduce((n,p)=>n+p.drawings.length,0)+' 张图纸与分析图']
+  ];
+  const stats=`<div class="archive-stats" aria-label="浏览站内资料">${prompts.map(([q,s])=>act('ask:'+q,esc(s)+icon('arrow'),'stat')).join('')}</div>`;
+  return `<div class="body">${messages().length||pending?.key===thread()?'':`<section class="hero"><div class="eyebrow">${esc(role().focus)}</div><h1>想了解哪座建筑？</h1><p class="lead">可以直接问项目名，也可以描述记得的细节。找到案例后，接着问做法、看图纸，或聊聊你的方案。</p>${stats}</section>`}${chatLog()}</div>`;
 }
 function studyView(){
   return `<div class="body"><section class="hero compact"><div class="eyebrow">CASE / ${esc(role().en)}</div><h1>解读建筑案例</h1><p class="lead">直接输入项目名或粘贴设计说明，也可以用资料库中的来源网址定位案例。</p></section>
@@ -378,16 +402,16 @@ let retryQuestion='';
 function webSettings(notice=''){
   const dialog=$('#engine');
   const close=act('close-engine',icon('close'),'viewer-close','aria-label="关闭"');
-  const enable=webActive?'已启用':webModel.ready?'切换到 AI 对话':'下载并启用 AI';
+  const enable=webActive?'已启用':webModel.ready?'切换到 AI 对话':webModel.saved?'使用缓存的 AI':'下载并启用 AI';
   const tip=webModel.supported?
     '首次下载约 550 MB，建议使用 Wi-Fi。文件可缓存在此浏览器中。模型在你的设备上运行，不上传问题或图纸。':
-    '此浏览器不支持网页模型。可以继续使用基础对话，或在较新的 Chrome、Edge、Safari 中打开本页。';
+    '此浏览器不支持网页模型。可以继续使用站内问答，或在较新的 Chrome、Edge、Safari 中打开本页。';
   dialog.innerHTML=close+`<h2>回答方式</h2>
-    <h3>基础对话${!webActive?' · 当前':''}</h3><p>直接查案例、比较做法、看图纸和核对方案，也可以简单交流。无需下载模型。</p>
-    <h3>AI 对话${webActive?' · 当前':''}</h3><p>适合自由追问、讨论创意和撰写设计说明。使用 ${esc(webModel.name)}，回答可能有误，项目数据请核对来源。</p>
+    <h3>站内问答${!webActive?' · 当前':''}</h3><p>直接从案例和建筑师笔记中检索答案、核对图纸，支持连续追问。无需下载模型，无每日次数限制。网页缓存完成后可离线查文字和已看过的图片。</p>
+    <h3>AI 对话 · 可选${webActive?' · 当前':''}</h3><p>自由创作时可手动启用，重新打开网页会回到站内问答。使用 ${esc(webModel.name)}，回答可能有误，项目数据请核对来源。</p>
     <p>${tip}</p>
     ${notice?'<p role="status" class="engine-warning">'+esc(notice)+'</p>':''}
-    <div class="plan-actions">${webActive?act('use-local','切换至基础对话','btn'):act('close-engine','继续基础对话','btn')}
+    <div class="plan-actions">${webActive?act('use-local','切换至站内问答','btn'):act('close-engine','继续站内问答','btn')}
       ${webModel.supported&&!webActive?act('use-web',enable,'btn primary'):''}</div>
     <div class="model-links">${out('ai/licenses.txt','模型与开源许可')}${webModel.supported?act('clear-model','移除模型缓存','link'):''}</div>`;
   if(!dialog.open)dialog.showModal();
@@ -405,11 +429,12 @@ async function prepareWeb(){
   const cancel=()=>controller.abort();
   dialog.addEventListener('cancel',cancel,{once:true});
   try {
+    const cachedOnly=webModel.saved;
     await webModel.start(signal,(done,total,status)=>{
       if(signal.aborted||!dialog.open)return;
       $('#engine progress').value=100*done/total;
       $('#web-progress').textContent=status||'已准备 '+Math.round(done/1e6)+' / '+Math.round(total/1e6)+' MB';
-    });
+    },{offline:cachedOnly});
     if(signal.aborted)return;
     webActive=true;
     dialog.close();
@@ -424,7 +449,7 @@ async function prepareWeb(){
     controller.abort();
     webActive=false;
     webModel.remember(false);
-    if(!cancelled)webSettings('模型未能加载。请检查网络、浏览器存储和可用内存，再点下载重试。基础对话仍然可用。');
+    if(!cancelled)webSettings('未能载入完整模型。站内问答仍可使用。如需重新下载，请检查网络、存储和可用内存。');
   } finally {
     dialog.removeEventListener('cancel',cancel);
     preparing=null;
@@ -472,10 +497,10 @@ async function send(question,retry=false) {
   const history=retry?messages().slice(0,-1):messages();
   const local=dialogue.answer({question:q,who,mode:kind(),previous:history.at(-1),evidence,
     projectId:page==='library'?work().id:null,url:mode==='study'&&page==='talk'?studyUrl:''});
-  const item={q,...local,time:now(),engine:'基础对话',fresh:!history.length||selectedTurn!==null||local.intent==='reset'};
+  const item={q,...local,time:now(),engine:'站内问答',fresh:!history.length||selectedTurn!==null||local.intent==='reset'};
   const model=useModel?.model;
   const controller=new AbortController();
-  const direct=['greeting','identity','personal','ack','help','reset','profile','explain-profile','pictures','fact','list','review','preset'];
+  const direct=['greeting','identity','personal','ack','help','reset','profile','explain-profile','pictures','fact','list','review','preset','archive','guide'];
   const browserAI=webActive && (retry||!direct.includes(local.intent));
   if (model || browserAI) {
     const payload={q,model,host:useModel?.host,role:role().name,focus:role().focus,mode:kind(),history:history.slice(-4).map(({q,a})=>({q,a})),
@@ -510,7 +535,7 @@ async function send(question,retry=false) {
         item.engine=model;
       }
     } catch {
-      toast(controller.signal.aborted?'已停止生成，显示基础回答。':'模型暂不可用，已切换为基础对话。');
+      toast(controller.signal.aborted?'已停止生成，显示站内回答。':'模型暂不可用，已切换为站内问答。');
       if(browserAI&&!controller.signal.aborted){
         webActive=false;
         await webModel.unload();
@@ -547,10 +572,11 @@ function openViewer(source, title, asset) {
 
 function downloadMarkdown(){
   const format = item => {
+    const guideSources=noteSources(item).map(row=>row.name+' / '+row.section).join('、');
     const sources=(item.refs||[]).map(id=>dialogue.lookup(id)).filter(Boolean)
       .map(p=>`[${p.name}](${p.url})`).join('、');
     return `### 提问 · ${item.time||''}\n\n${item.q}\n\n**回答 · ${item.engine||'本地资料'}**\n\n${item.a}`+
-      (sources?`\n\n参考案例　${sources}`:'');
+      (sources?`\n\n参考案例　${sources}`:'')+(guideSources?'\n\n站内依据　'+guideSources:'');
   };
   const sections = Object.entries(threads).filter(([,items]) => items?.length)
     .map(([key,items]) => `## ${key}\n\n${items.map(format).join('\n\n')}`).join('\n\n');
@@ -706,3 +732,12 @@ $('#viewer').addEventListener('click',event => { if (event.target === $('#viewer
 migrateLegacy();
 persist();
 render();
+if(webModel.enabled&&'serviceWorker' in navigator&&location.protocol!=='file:'){
+  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
+}
+function updateConnection(){
+  const note=$('.dock-note');
+  if(note&&!webActive&&!useModel)note.textContent=navigator.onLine?'站内问答无需下载模型 · 对话保存在当前浏览器':'离线问答可用 · 仅可查看已缓存的图片';
+}
+window.addEventListener('online',updateConnection);
+window.addEventListener('offline',updateConnection);

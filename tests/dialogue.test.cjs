@@ -5,7 +5,7 @@ const vm=require('node:vm');
 const fs=require('node:fs');
 const path=require('node:path');
 
-const scripts=['data','roles','notes','dialogue'].map(name=>fs.readFileSync(path.join(__dirname,'../demo',name+'.js'),'utf8'));
+const scripts=['data','roles','notes','archive','dialogue'].map(name=>fs.readFileSync(path.join(__dirname,'../demo',name+'.js'),'utf8'));
 const {projects,roles,criteria,dialogue,designNotes}=vm.runInNewContext(scripts.join('\n')+'\n;({projects,roles,criteria,dialogue,designNotes})');
 const ask=(question,options={})=>dialogue.answer({who:'lv',question,...options});
 const follow=(previous,question)=>ask(question,{previous});
@@ -216,4 +216,107 @@ test('简化上文并在临街噪声建议中保留不能开窗的限制',()=>{
   assert.match(street.a,/消声/);
   assert.doesNotMatch(street.a,/开窗和关窗/);
   assert.match(follow(street,'你还记得我的要求吗').a,/广州.*教室.*西晒.*不能开窗/);
+});
+
+test('无需联网或推理服务，直接按现有档案回答网站规模与图纸统计',()=>{
+  const directory=ask('站内有哪些建筑师？');
+  for(const role of Object.values(roles))assert.ok(directory.a.includes(role.name));
+  const intro=follow(directory,'第二位的设计原则是什么');
+  assert.match(intro.a,/马库特/);
+  assert.equal(intro.sources.length,designNotes.guides.gm.principles.length);
+  assert.match(ask('站内有几张图纸？').a,/48 个案例.*423 张图片[\s\S]+196 张.*214 张.*10 张.*3 张/);
+  const missing=ask('哪些案例没有原始图纸？');
+  assert.equal(missing.refs.length,6);
+  assert.ok(missing.refs.every(id=>dialogue.lookup(id).drawings.length===0));
+  assert.equal(ask('哪个案例的图纸最多？').refs.join(','),'syh3');
+  assert.equal(ask('多少个案例？').context.collection.length,48);
+});
+test('8 组建筑师的每条设计原则和每个步骤都能继续展开，出处准确',()=>{
+  let principles=0,steps=0;
+  for(const [key,role] of Object.entries(roles)){
+    for(const [name,label,source] of [['设计原则','条',designNotes.guides[key].principles],['设计流程','步',designNotes.methods[key]]]){
+      const outline=ask(role.name+'的'+name+'有哪些？');
+      assert.equal(outline.intent,'guide',role.name);
+      assert.equal(outline.sources.length,source.length);
+      source.forEach((row,i)=>{
+        const focus=follow(outline,'展开第'+(i+1)+label);
+        const evidence=dialogue.source(focus.sources[0]);
+        assert.equal(focus.context.author,key);
+        assert.ok(evidence.name.startsWith(role.name));
+        assert.ok(focus.a.includes(evidence.text));
+        assert.ok(evidence.text.includes(typeof row==='string'?row:row.title));
+        if(label==='条')principles++;else steps++;
+      });
+    }
+  }
+  assert.equal(principles,77);assert.equal(steps,52);
+});
+test('支持跨建筑师检索设计适用条件、原则和核验依据',()=>{
+  const method=ask('凯雷怎么用屋顶让教室凉快点？');
+  assert.match(method.a,/屋面与天花.*空气层/);
+  assert.match(follow(method,'这套方法适合什么项目？').a,/干热.*湿热/);
+  const steps=ask('凯雷的设计流程');
+  const fourth=follow(steps,'第四步需要交付什么');
+  assert.match(fourth.a,/排热路径与开口面积计算/);
+  assert.match(follow(fourth,'下一步').a,/材料性能与来源表/);
+  assert.match(ask('杨经文的设计方法适用于什么气候').a,/湿热/);
+  assert.match(ask('哪个建筑师关注生态高层').a,/杨经文/);
+  assert.match(ask('福斯特有哪些核验规则').a,/实测/);
+  const compare=ask('比较杨经文和福斯特对高层的设计思路');
+  assert.ok(compare.a.includes('福斯特')&&compare.a.includes('杨经文'));
+});
+test('不必知道项目名也能按描述、材料及技术找到证据并接着追问',()=>{
+  const clue=ask('哪座建筑借鉴了白蚁丘的通风原理？');
+  assert.equal(clue.refs.join(','),'fk5');
+  assert.match(clue.a,/烟囱效应/);
+  const place=follow(clue,'它在哪个国家？');
+  assert.match(place.a,/肯尼亚/);
+  const plan=follow(place,'有剖面图吗？');
+  assert.ok(plan.images.length&&plan.images.every(entry=>entry.id==='fk5'&&/剖/.test(asset(entry).title)));
+  for(const [q,id] of [['哪座建筑用草帘遮阳','fk5'],['哪个项目把水族馆和天文馆放在一起','rp5'],['哪个项目使用了可以重复的模板','fk4'],['有没有一座不想砍树的房子？','lv2']]){
+    assert.equal(ask(q).refs[0],id,q);
+  }
+  assert.match(ask('甘多小学拿过什么奖？').a,/2004 年获阿迦汗建筑奖/);
+  assert.match(ask('尚村竹篷乡堂有多少位村民参与，平均多大年纪？').a,/19 位村民.*61 岁/);
+});
+test('目录支持分页和二次筛选，不在上轮结果外补足数目',()=>{
+  let batch=ask('列出全部案例');
+  const seen=new Set(batch.refs);
+  for(let i=1;i<8;i++){
+    batch=follow(batch,'下一批案例');
+    assert.equal(batch.refs.length,6);
+    for(const id of batch.refs)seen.add(id);
+    assert.equal(follow(batch,'对比前两个案例').refs.join(','),batch.refs.slice(0,2).join(','));
+  }
+  assert.equal(seen.size,48);
+  const china=ask('中国有哪些案例？');
+  assert.equal(china.refs.length,6);
+  const bamboo=follow(china,'其中哪几个是竹结构？');
+  assert.equal(bamboo.refs.length,2);
+  assert.equal(follow(bamboo,'请把这些按年代排序').refs.join(','),'syh2,syh5');
+  assert.equal(follow(bamboo,'第二个谁设计的').refs.join(','),bamboo.refs[1]);
+  assert.equal(ask('成都有哪些项目？').refs.length,0);
+  assert.equal(ask('推荐两座中国的建筑').refs.length,2);
+  assert.equal(ask('哪些项目没有建成').refs.join(','),'ky2');
+  assert.match(follow(ask('哪些项目没有建成'),'有没有实景图').a,/未建成.*没有建成实景/);
+  const uk=ask('英国案例有哪些');
+  const london=follow(uk,'其中在伦敦的呢');
+  assert.equal(london.refs.length,4);
+  assert.equal(follow(london,'哪个最早').refs.join(','),'nf4');
+  const filtered=follow(ask('哪些案例收集雨水'),'其中哪些在新加坡');
+  assert.equal(filtered.refs.slice().sort().join(','),'ky2,ky4');
+});
+test('48 个案例的中英文提问都能连续追问地点、建筑师、图纸和设计理念',()=>{
+  for(const [key,rows] of Object.entries(projects)) for(const p of rows)for(const name of [p.name,p.en]){
+    const project=ask(name);
+    const place=follow(project,'它在哪个国家？');
+    const designer=follow(place,'谁设计的？');
+    const plan=follow(designer,'它有哪些图纸？');
+    const idea=follow(plan,'设计理念呢？');
+    for(const turn of [place,designer,plan,idea])assert.equal(turn.refs.join(','),p.id,name);
+    assert.ok(place.a.includes(p.city.split(' · ')[0]),name);
+    assert.ok(designer.a.includes(roles[key].name),name);
+    assert.ok(plan.images.length&&plan.images.every(item=>item.id===p.id),name);
+    assert.ok(idea.a.includes(p.concept),name);
+  }
 });

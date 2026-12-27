@@ -13,7 +13,7 @@ const version='4.1.0';
 const model='https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf?download=true';
 const modelHash='bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517';
 const partBytes=16*1024*1024;
-const publicFiles=['index.html','style.css','data.js','roles.js','notes.js','dialogue.js','web-model.js','app.js'];
+const publicFiles=['index.html','style.css','data.js','roles.js','notes.js','archive.js','dialogue.js','web-model.js','app.js'];
 
 async function digest(file,algorithm='sha256') {
   const hash=createHash(algorithm);
@@ -102,13 +102,22 @@ async function build() {
   const index=path.join(output,'index.html');
   let html=(await fsp.readFile(index,'utf8')).replace('<html lang="zh-CN">','<html lang="zh-CN" data-web-ai="true">');
   if(!html.includes('data-web-ai="true"')) throw Error('Missing website flag');
+  const shell=['index.html','images/desk-icon.svg','images/sample.svg'];
+  const portraits=await fsp.readdir(path.join(output,'images','architects'));
+  for(const name of portraits.filter(f=>/^[a-z]+\.jpg$/.test(f)).sort())shell.push('images/architects/'+name);
   // Each HTML update must select the matching browser code, even on a cached visit.
   for (const name of publicFiles.filter(file=>/\.(?:js|css)$/.test(file))) {
     const tag=(await digest(path.join(output,name))).slice(0,12);
     if(!html.includes('"'+name+'"'))throw Error('Missing browser asset '+name);
     html=html.replace('"'+name+'"','"'+name+'?v='+tag+'"');
+    shell.push(name+'?v='+tag);
   }
   await fsp.writeFile(index,html);
+  const worker=await fsp.readFile(path.join(__dirname,'offline-worker.js'),'utf8');
+  const versionHash=createHash('sha256').update(html).update(worker);
+  for(const file of shell.filter(f=>f.startsWith('images/')))versionHash.update(await digest(path.join(output,file)));
+  const release=versionHash.digest('hex').slice(0,16);
+  await fsp.writeFile(path.join(output,'sw.js'),'const release='+JSON.stringify(release)+', shell='+JSON.stringify(shell)+';\n'+worker);
   console.log('Built _site with verified Qwen3.5-0.8B weights and runtime.');
 }
 build().catch(err=>{console.error(err.message);process.exitCode=1});

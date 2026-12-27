@@ -81,7 +81,7 @@ const dialogue = (() => {
       const self='我是绿建大师，一名建筑设计助手。我会借鉴'+role.name+'的思路来聊设计，回答属于模拟解读。';
       return say(self,['怎么说？','有哪些代表作？'],'identity',identity);
     }
-    if ((canDo.test(plain) && !(project && /^(怎么用|怎么使用)$/.test(plain))) || /^(?:你能|你可以|你会|可以|能不能|能|我想|我想要|跟你|和你|一起|陪我|我们|咱们|找你|随便){0,4}(聊聊天|聊聊|陪我聊聊|和我聊聊|随便聊聊|聊天|聊会儿?天|聊两句|陪我聊天)(吗|嘛|么|吧|啊)?$/.test(plain)) {
+    if ((canDo.test(plain) && !(project && /^(怎么用|怎么使用)$/.test(plain))) || /^(你|您)(会什么|会些什么|能做啥|能回答什么|能回答哪些问题|会干啥|能查什么)(吗|呢|啊)?$/.test(plain) || /^(?:你能|你可以|你会|可以|能不能|能|我想|我想要|跟你|和你|一起|陪我|我们|咱们|找你|随便){0,4}(聊聊天|聊聊|陪我聊聊|和我聊聊|随便聊聊|聊天|聊会儿?天|聊两句|陪我聊天)(吗|嘛|么|吧|啊)?$/.test(plain)) {
       const talk=/聊/.test(plain);
       return say(talk?'可以啊。最近有什么想聊的，或者有什么事让你卡住了？':'可以陪你推敲方案、比较建筑做法，也能帮你找图纸。比如你说“教室下午太热”，我会和你一起找原因，再想怎么改。你现在在做什么项目？',
         talk?['我还没想好','我想做一个设计']:['帮我梳理一下方案','我想看看代表作'],'help',{kind:'help',author:who});
@@ -157,6 +157,7 @@ const dialogue = (() => {
     traffic:['机场','航站楼','车站','交通枢纽','大跨度','大跨','airport']
   };
   const topicsOf = text => Object.keys(terms).filter(k=>terms[k].some(word=>text.includes(word)));
+  const archive=createArchive({index,byId,normalize,roles,designNotes,topics:terms});
   const typeKeys = new Set(['school','house','office','tower','exhibit','medical','traffic','library']);
   // Store only user-supplied constraints. Keep them distinct from reference project attributes.
   const useName=/亲子图书馆|乡村图书馆|图书馆|阅览室|书屋|幼儿园|教学楼|教室|小学|中学|学校|校园|民宿|住宅|小区|公寓|别墅|办公楼|办公室|活动室|社区中心|展厅|美术馆|博物馆|医院|公园|住宅楼|房子|客厅|卧室|咖啡馆|书店|食堂|工作室|宿舍|自建房|养老院|菜市场|幼儿活动室|亲子空间|房间/g;
@@ -310,10 +311,12 @@ const dialogue = (() => {
     const ordinal=itemIndex(subject);
     let topics=topicsOf(subject);
     const wantsList=/推荐|哪些|哪几|有什么|代表作|[几两二三四五六2-6][个座所栋项]|列举|作品集|举例|找[一1]/.test(subject);
-    const list=ordinal===null&&!graphic.test(q)&&!other&&!general&&wantsList&&
+    const list=ordinal===null&&!graphic.test(q)&&!other&&!general&&wantsList&&!(previous.length&&compare&&/前[两二2]|这[两二2]|这几个/.test(subject))&&
       (/代表作|作品集|哪些作品|有哪些(?:项目|案例)|几个案例/.test(subject)||
        !wantsAdvice&&(cases||topics.some(t=>typeKeys.has(t))||authors.length>0));
     const more=ordinal!==null||compare||explain.test(subject)||change.test(subject)||humid.test(subject)||nextTopics.test(subject)||graphic.test(subject)||numberQuery.test(subject)||
+      /设计理念|设计概念|设计任务|设计难点|设计问题|设计思路|建筑理念|核心思想|核心理念|概念呢|建筑类型|有何特色|什么特色|绿色策略|绿建策略|建材|哪年建成|用什么建|有什么特点|设计亮点|怎么建造|有何意义|项目地点|怎么设计的/.test(subject)||
+      /哪个国家|哪国|什么地方|什么城市|哪一年|什么时间|年纪|年龄|奖项|什么奖|获奖|什么问题|材料是什么|怎么建的|设计手法|主要做法|什么气候|该建筑|这个建筑|地理位置|第一个|最后一个|英文名|叫什么|怎么称呼|建成了|作者是谁|设计师是谁|还有什么图/.test(subject)||
       /还有什么|具体说|详细说|能否再|再深入|再解释|讲清楚|谁建|谁是建筑师|哪一年|哪儿|这座|该项目|该案例|这个方案|用在我的/.test(subject);
     const follow = !!previous.length && !authors.length && !general && !(wantsList&&wantsAdvice&&!cases) && !/换个话题|重新开始|新问题/.test(q) &&
       (more || other || (subject.length<=12 && topics.length>0 && !topics.some(t=>typeKeys.has(t))));
@@ -335,6 +338,8 @@ const dialogue = (() => {
       if (authors.length===1 && list) rows=all.filter(row=>row.key===authors[0]);
     } else if (!rows.length && follow && !other && !list) {
       rows=ordinal===null?previous:[previous[ordinal]].filter(Boolean);
+      if(/最后一个|最后一座|最后一所/.test(subject))rows=previous.slice(-1);
+      if(/前[两二2]个|前两座|前两所/.test(subject))rows=previous.slice(0,2);
     } else if (!rows.length && list && /代表作|哪些作品|作品集/.test(subject) && !topics.length) {
       const owner=context?.author||who;
       rows=all.filter(row=>row.key===owner);
@@ -453,7 +458,7 @@ const dialogue = (() => {
     return {group,assets,ranked:matches.length?matches:ranked,missing:filter&&!matches.length};
   }
   function describeImages(p,v,q) {
-    if(v.group==='gallery') return '图库有 '+v.assets.length+' 张项目照片或效果图。';
+    if(v.group==='gallery') return p.id==='ky2'?'这是未建成的竞赛方案，以下 '+v.assets.length+' 张为方案图，没有建成实景。':'图库有 '+v.assets.length+' 张项目照片或效果图。';
     if(v.group==='maps') return v.assets.length?'有 '+v.assets.length+' 张公开导览图，可点击放大。':'资料库里暂时没有这个项目的导览图。';
     if(!p.drawings.length) return '暂未收录可核实的原始图纸。下方为依据项目说明绘制的原理示意，无比例，不能据此量取尺寸。';
     if(v.group==='diagrams') return '下方为自绘原理示意，无比例。';
@@ -463,6 +468,8 @@ const dialogue = (() => {
   }
   function fact(row,q,query) {
     const {p,key,notes}=row;
+    const specific=archive.specific(row,q);
+    if(specific)return specific;
     const who=/谁设计|设计师是谁|建筑师是谁|谁的作品|哪位建筑师|设计团队/.test(q);
     if(who||/哪[座个]城市|地点|位于|哪年|哪一年|何时|什么时候|年份|建[于成]时间|哪国|\d{4}年.*建成|(?:在哪里|在哪儿|在哪|哪里)(?:呢|啊|呀|建的|建成的)?$/.test(q)){
       return [p.name+'位于'+p.city+'，项目年份为 '+p.year+'。', '资料库将该项目收录在'+roles[key].name+'的作品中。',who&&notes.基本信息?.includes('合作')?notes.基本信息.split('。')[0]+'。':''].join('');
@@ -523,6 +530,11 @@ const dialogue = (() => {
     const turn=chatTurn(q,who,previous,mode,pinned,question);
     if(turn)return turn;
     const state=findCases(q,who,previous?.context,pinned);
+    if(previous?.context?.directory&&/第[一二三四五六七八1-8]位/.test(q)&&/代表作|哪些作品|项目|作品集/.test(q)) {
+      const n=q.match(/第([一二三四五六七八1-8])位/)[1];
+      const owner=previous.context.directory[(Number(n)||'一二三四五六七八'.indexOf(n)+1)-1];
+      if(roles[owner])return respond({question:roles[owner].name+'的代表作有哪些？',who,mode,projectId,url,evidence});
+    }
     let {rows,topics}=state;
     const {query,subject,authors,named,list,explicit,follow,ordinal,other}=state;
     const result={a:'',refs:[],images:[],context:{ids:[],topics:[]},suggestions:[]};
@@ -535,6 +547,10 @@ const dialogue = (() => {
       return result;
     };
     const preset=mode==='idea'&&role.questions.find(r=>normalize(r[1])===q);
+    if(!preset&&!url&&mode!=='review'){
+      const found=archive.ask(q,who,previous?.context,state,pinned);
+      if(found)return found;
+    }
     if(!preset&&!pinned&&!url&&mode!=='review') {
       const brief=designTurn(question,q,previous,who,state);
       if(brief)return brief;
@@ -552,7 +568,7 @@ const dialogue = (() => {
         return output();
       }
     }
-    const personal = change.test(subject)||humid.test(subject)||sealed.test(q)||/我的|我要|我想|我在|我有|我们|准备做|帮我设计|预算有限|没有预算|如何应用|如果|换成|怎么改(?!造)|如何改(?!造)|优化|借鉴|启发|推荐做法|建议|怎么验证|怎么办|推荐.*(?:措施|策略|办法|做法|方法)/.test(q);
+    const personal = change.test(subject)||humid.test(subject)||sealed.test(q)||/我的|我要|我想(?!知道|了解|问|看|查)|我在|我有|我们|准备做|帮我设计|预算有限|没有预算|如何应用|如果|换成|怎么改(?!造)|如何改(?!造)|优化|借鉴|启发|推荐做法|建议|怎么验证|怎么办|推荐.*(?:措施|策略|办法|做法|方法)/.test(q);
     const method=/理念|设计方法|设计流程|怎么做方案|如何做方案|你的风格|擅长|设计思路|你是谁|介绍.{0,4}自己|你能做什么|你是做什么|个人简介|帮我.{0,4}方案/.test(q);
     if (mode!=='review'&&!preset&&!pinned&&!named.length&&!follow&&!topics.length &&
         (method || authors.length&&!list)) {
@@ -659,5 +675,5 @@ const dialogue = (() => {
         site:p.site,technical:p.technical,notes,drawings:p.drawings.map(x=>x.title),source:p.url};
     });
   }
-  return {answer,evidenceFor,lookup:id=>byId[id]?.p};
+  return {answer,evidenceFor,source:archive.source,lookup:id=>byId[id]?.p};
 })();

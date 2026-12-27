@@ -1,0 +1,74 @@
+'use strict';
+
+// build-site.cjs prepends a release id and the public site shell. No questions,
+// uploaded plans, API calls, or optional model binaries are intercepted.
+const root=self.registration.scope;
+const prefix='lvjian:site:'+root;
+const shellKey=prefix+release;
+const imagesKey='lvjian:pictures:'+root;
+const absolute=path=>new URL(path,root).href;
+const entry=absolute('index.html');
+const known=new Set(shell.map(absolute));
+const picturePrefix=absolute('images/projects/');
+
+self.addEventListener('install',event=>{
+  event.waitUntil((async()=>{
+    const cache=await caches.open(shellKey);
+    await cache.addAll([...known].map(url=>new Request(url,{cache:'reload',credentials:'omit'})));
+    const page=await (await cache.match(entry)).text();
+    // Deployment edges can momentarily serve different releases. Keep the older worker
+    // active until all the scripts referenced by this page can be used offline.
+    if(shell.filter(file=>file.includes('?v=')).some(file=>!page.includes('"'+file+'"'))){
+      throw Error('Site update is still propagating');
+    }
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate',event=>{
+  event.waitUntil((async()=>{
+    for(const name of await caches.keys()){
+      if(name.startsWith(prefix)&&name!==shellKey)await caches.delete(name);
+    }
+    await self.clients.claim();
+  })());
+});
+
+async function pageResponse(request) {
+  try {
+    const response=await fetch(request);
+    if(response.ok)return response;
+  }catch{}
+  const cached=await caches.match(entry,{cacheName:shellKey});
+  return cached||new Response('暂时无法连接。请联网后重新打开绿建大师。',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}});
+}
+
+async function pictureResponse(request) {
+  const cached=await caches.match(request,{cacheName:imagesKey}).catch(()=>null);
+  try {
+    const response=await fetch(request);
+    if(response.ok&&response.headers.get('content-type')?.startsWith('image/')){
+      try {await (await caches.open(imagesKey)).put(request,response.clone());}catch{}
+      return response;
+    }
+    if(cached)return cached;
+    return response;
+  }catch{
+    if(cached)return cached;
+    return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="540" height="280"><rect width="100%" height="100%" fill="#f4f7fc"/><text x="50%" y="52%" font-size="21" font-family="sans-serif" fill="#38475d" text-anchor="middle">此图未缓存，联网后再查看</text></svg>',
+      {headers:{'Content-Type':'image/svg+xml; charset=utf-8','Cache-Control':'no-store'}});
+  }
+}
+
+self.addEventListener('fetch',event=>{
+  const req=event.request;
+  if(req.method!=='GET'||!req.url.startsWith(root))return;
+  const clean=req.url.split('?')[0];
+  if(req.mode==='navigate'&&(clean===root||clean===entry)){
+    event.respondWith(pageResponse(req));
+  }else if(known.has(req.url)&&req.url!==entry){
+    event.respondWith(caches.match(req,{cacheName:shellKey}).then(hit=>hit||fetch(req)).catch(()=>fetch(req)));
+  }else if(req.destination==='image'&&clean.startsWith(picturePrefix)&&/\.(?:webp|jpg|jpeg|svg|png)$/i.test(clean)){
+    event.respondWith(pictureResponse(req));
+  }
+});

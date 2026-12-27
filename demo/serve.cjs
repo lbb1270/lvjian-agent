@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
-const pages = new Set(['index.html','style.css','data.js','roles.js','notes.js','dialogue.js','web-model.js','app.js']);
+const pages = new Set(['index.html','style.css','data.js','roles.js','notes.js','archive.js','dialogue.js','web-model.js','app.js']);
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8',
   '.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'};
 const local = new Set(['localhost','127.0.0.1','[::1]']);

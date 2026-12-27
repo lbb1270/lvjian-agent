@@ -18,7 +18,7 @@ test('默认页面只提供离线资源，模型需用户发起请求',async t=>
   const stub=http.createServer((req,res)=>{calls++;res.writeHead(503);res.end();});
   const base=await listen(t,stub);
   const web=await listen(t,createServer({LVJIAN_BASE_URL:base+'/v1'}));
-  for (const file of ['/','/notes.js','/dialogue.js','/images/architects/fk.jpg','/images/sample.svg']) {
+  for (const file of ['/','/notes.js','/archive.js','/dialogue.js','/images/architects/fk.jpg','/images/sample.svg']) {
     const r=await fetch(web+file);
     assert.equal(r.status,200,file);
     await r.arrayBuffer();

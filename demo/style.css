@@ -482,6 +482,15 @@ dialog::backdrop{background:#071a3359;backdrop-filter:blur(3px)}
 .chat-figure svg{position:absolute;right:6px;top:6px;width:23px;height:23px;background:#fffffff0;border-radius:5px;padding:4px;color:var(--blue-700)}
 .chat-figure:hover,.follow-up:hover{border-color:var(--blue-300);background:var(--blue-50)}
 .citations{margin-top:12px;display:grid;gap:7px}
+.archive-stats{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:14px}
+.stat{display:inline-flex;align-items:center;gap:4px;color:var(--blue-700);font-size:12.5px;font-weight:600}
+.stat svg{height:14px;width:14px}
+.stat:hover{text-decoration:underline;text-underline-offset:4px}
+.excerpt{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
+.excerpt summary{color:var(--blue-700);font-size:12.5px;font-weight:600;cursor:pointer}
+.excerpt section{padding:12px 14px;margin-top:8px;background:var(--paper);border-radius:8px}
+.excerpt strong{display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px}
+.excerpt section p{font-size:12.5px;line-height:1.8}
 .citation,.case-link,.follow-up,.follow-ups,.pending{display:flex;align-items:center;gap:8px}
 .citation{justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
 .case-link{color:var(--blue-700);font-size:12.5px;font-weight:600}
@@ -491,12 +500,8 @@ dialog::backdrop{background:#071a3359;backdrop-filter:blur(3px)}
 .follow-up,.engine-control{padding:6px 10px;color:var(--blue-700);font-size:12px;border:1px solid var(--blue-100);border-radius:9px;background:white}
 .engine-control{background:var(--blue-50);white-space:nowrap}
 .engine-control:hover{background:var(--blue-100)}
-.ai-entry,.ai-tip{display:inline-flex;align-items:center;color:var(--blue-700);font-weight:600;gap:5px}
-.ai-entry{white-space:nowrap;font-size:12px;padding:6px 4px}
 .mobile-picker{display:none}
-.ai-tip{font-size:12.5px;margin-top:12px;text-align:left}
-.ai-entry:hover,.ai-tip:hover,.ai-retry:hover{text-decoration:underline;text-underline-offset:4px}
-.ai-entry svg,.ai-tip svg{height:16px;width:16px}
+.ai-retry:hover{text-decoration:underline;text-underline-offset:4px}
 .ai-retry{background:var(--blue-50);font-weight:600}
 .reply-body .pending{margin:10px 0 0}
 .stream::after{content:"";display:inline-block;height:14px;width:2px;vertical-align:middle;background:var(--blue-500);margin-left:3px}
@@ -524,7 +529,9 @@ dialog::backdrop{background:#071a3359;backdrop-filter:blur(3px)}
   .composer textarea{font-size:16px}
   .engine-control{padding:6px 8px}
   .composer-bottom .send{padding:8px 12px}
-  .ai-tip{line-height:1.65}
+  .archive-stats{gap:6px 14px}
+  .stat{font-size:12px;min-height:28px}
+  .stat svg{width:12px;height:12px}
   .reply-photo{position:absolute;width:22px;height:22px;left:15px;top:12px}
   .reply-label{padding-left:29px;min-height:24px;line-height:22px}
   .chat-figures{grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr))}
