@@ -14,6 +14,7 @@ const paths = {
   upload:'M4 16v4h16v-4M12 16V4m-5 5 5-5 5 5',
   logo:'M3 21V10L12 3l9 7v11H3Zm5 0V10l4-3 4 3v11m-4 0V11',
   reset:'M4 10a8 8 0 1 1 2 8M4 4v6h6',
+  spark:'m10 4 2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5L10 4Z M19 2v6M16 5h6',
   image:'M3 4h18v16H3zM3 16l6-6 5 5 3-3 4 4M16 8h.1'
 };
 const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[key] || paths.plus}"/></svg>`;
@@ -37,7 +38,15 @@ let studyUrls = saved.studyUrls || {};
 let studyUrl = studyUrls[who] || '';
 let historyThread = '';
 let selectedTurn = null;
-let currentQuestion = '';
+let returnToTalk = null;
+const starts = saved.starts || {};
+let modelInfo = null;
+let useModel = null;
+let preparing = null;
+let webActive = webModel.saved;
+const engineLabel=()=>webActive?'AI 对话':useModel?'模型辅助':webModel.enabled?'基础对话':'本地检索';
+const officialPage='https://lbb1270.github.io/lvjian-agent/';
+let pending = null;
 let evidence = criteria.map((criterion, index) => criterion.evidence.map((_, item) => Boolean(saved.evidence?.[index]?.[item])));
 let drawing = '';
 let filename = '';
@@ -48,10 +57,15 @@ const role = () => roles[who];
 const work = () => projects[who][chosen[who]];
 const kind = () => page === 'library' ? 'study' : mode;
 const thread = () => `${who}:${kind()}:${kind() === 'study' ? (page === 'talk' ? studyUrl.trim() : work().id) : ''}`;
-const messages = () => {
-  const list = threads[historyThread || thread()] || [];
-  return selectedTurn === null ? list.slice(-1) : list.slice(selectedTurn, selectedTurn + 1);
-};
+function messages(key=thread()) {
+  const list = threads[key] || [];
+  const end = selectedTurn !== null && historyThread === key ? selectedTurn+1 : list.length;
+  const start = end <= (starts[key] || 0) && selectedTurn !== null ? 0 : (starts[key] || 0);
+  const current = list.slice(start,end);
+  let boundary=current.length-1;
+  while (boundary>0&&!current[boundary].fresh) boundary--;
+  return current.slice(Math.max(0,boundary,current.length-6));
+}
 const historyItems = () => {
   const prefix = `${who}:${kind()}:`;
   return Object.entries(threads).filter(([key,list]) => {
@@ -81,7 +95,7 @@ function migrateLegacy(){
 }
 function persist(){
   studyUrls[who] = studyUrl;
-  try { localStorage.setItem(storeKey, JSON.stringify({page,mode,who,chosen,threads,drafts,studyUrls,evidence,migratedFromV1:true})); }
+  try { localStorage.setItem(storeKey, JSON.stringify({page,mode,who,chosen,threads,drafts,studyUrls,evidence,starts,migratedFromV1:true})); }
   catch { toast('本地存储不可用，请在关闭前导出对话。'); }
 }
 function toast(text){
@@ -97,7 +111,7 @@ function out(url,name){ return `<a class="link" href="${esc(url)}" target="_blan
 function sidebar(){
   return `<div class="brand">${icon('logo')}<div class="brand-text"><b>绿建大师</b><small class="mono">DESIGN DESK</small></div></div>
   <nav>${Object.entries(navs).map(([key,label],index) => act(`page:${key}`,`${icon(key)}<span class="nav-label">${label}</span><span class="nav-index mono">0${index + 1}</span>`,`nav${page === key ? ' active' : ''}`,page === key ? 'aria-current="page"' : '')).join('')}</nav>
-  <div class="foot"><span class="dot"></span><div><b>离线工作台</b><small class="mono">v1.5</small></div></div>`;
+  <div class="foot"><span class="dot"></span><div><b>${webModel.enabled?'网页工作台':useModel?'模型辅助':'离线工作台'}</b><small class="mono">v1.6</small></div></div>`;
 }
 function whoCards(cls=''){
   return `<div class="who-grid ${cls}">${ids.map(key => `<button class="who-card" data-act="who:${key}" aria-pressed="${who === key}">
@@ -139,6 +153,7 @@ function photo(project) {
   const gap = drawings ? '' : `<p class="drawing-gap">原始图纸暂缺 · ${out(project.url, '查看项目档案')}</p>`;
   const jump = drawingSummary(project);
   return `<div class="asset-actions">
+      ${returnToTalk?act('back-to-talk',icon('talk')+'返回对话','btn'):''}
       ${jump ? act('jump:' + (drawings ? 'drawings' : 'diagrams'), '查看' + jump + ' ↓', 'btn') : ''}
       ${act('jump:projects', '返回作品列表 ↑', 'link')}
     </div>
@@ -229,27 +244,12 @@ function auditActions(){
     <p class="fine">仅用于设计讨论与课堂自评，不代表能耗模拟、规范审查或绿色建筑认证。</p>
   </section>`;
 }
-function answerQuestion(question){
-  const rules = role().questions || [];
-  const exact = rules.find(rule => rule[1] === question);
-  const matched = exact || rules.find(rule => rule[0].test(question));
-  if (matched) { chosen[who] = Number(matched[3]); const project = projects[who][matched[3]]; return `${matched[2]}\n\n参考作品 · ${project.name}\n${project.strategy}`; }
-  if (/案例|作品|项目|具体|举例|怎么做|借鉴|启发/.test(question)) return studyAnswer(question,work());
-  return `${role().bio}\n\n这是一个适合继续拆解的问题。请补充场地、朝向、使用者、预算或材料信息，我会把它转成可以画在平面和剖面上的设计检查。`;
+function promptList(){
+  if (kind()==='review') return ['我该先补哪一项证据？','怎样在平面图上标出保留结构？','夏季通风还缺哪些证据？'];
+  if (page==='library') return ['这个案例的绿色策略是什么？','这个案例有哪些图纸？','哪些做法适合用在我的方案里？'];
+  if (mode==='study') return ['比较波尔多与普雷特的扩建做法','关西机场的弧形屋顶如何引导气流？','甘多小学的剖面图'];
+  return [role().questions[0][1],'广州的西晒教室预算有限，怎样改善采光和通风？','对比甘多小学和 Roof-Roof House 的屋顶'];
 }
-function studyAnswer(question,url){ const practical = /借鉴|应用|改进|建议|我的|方案|怎么做|启发/.test(question); return `用户提供的案例网址：${url}\n\n${practical ? '下一步可以迁移的设计动作' : '案例讨论提示'}\n请结合你补充的项目名称、设计说明或网页摘录进行分析：${practical ? '描述希望迁移的策略和目标场地，我会协助拆解为可核对的设计动作。' : '说明案例所在气候、主要空间策略和材料做法，我会据此组织讨论。'}\n\n离线边界\n当前演示不会自动读取网址内容；以上仅依据你在问题中提供的信息继续讨论。`; }
-function libraryAnswer(question,project=work()){ const practical = /借鉴|应用|改进|建议|我的|方案|怎么做|启发/.test(question); const analysis=[['设计说明',project.design||project.intro],['设计理念',project.concept],['绿建思维',project.green],['场地处理',project.site],['技术路径',project.technical]].filter(([,text])=>text).map(([title,text])=>`${title}\n${text}`).join('\n\n'); return `${project.name} · ${project.city} · ${project.year}\n\n${practical ? '可以迁移的设计动作' : '案例解读'}\n${practical ? project.action : project.strategy}\n\n${analysis}\n\n资料来源\n${project.source} · ${project.url}`; }
-function auditAnswer(){
-  const missing = missingItems();
-  const ready = criteria.filter((criterion,index) => criteriaDone(index)).map(criterion => criterion.title);
-  const status = criteria.map((criterion,index) => {
-    const state = stateOf(index);
-    const rest = criterion.evidence.filter((_, item) => !evidence[index][item]);
-    return `${criterion.title}｜${state.label}${rest.length ? `：${rest.join('；')}` : ''}`;
-  }).join('\n');
-  return `方案证据核查 · 已备 ${evidenceCount()} / ${total} 项\n\n${status}\n\n${ready.length ? `可进入下一轮复核：${ready.join('、')}。` : '目前还没有一个维度可以完整对应图纸。'}\n\n下一步\n${missing.length ? missing.slice(0,3).map((item,index) => `${index + 1}. ${item.item}`).join('\n') : '把关键构造画到 1:20，标注材料、连接方式与更换顺序，并核对尺寸与工况。'}\n\n${role().name}的检查角度\n${role().review}`;
-}
-function promptList(){ const activeMode = kind(); if (activeMode === 'review') return ['我该先补哪一项证据？','怎样在平面图上标出保留结构？','如何把这张图转成夏季通风检查？']; if (activeMode === 'study') return ['这个案例的绿色策略是什么？','这个案例对我的方案有什么启发？','请比较保留、通风和材料之间的关系']; return role().questions.slice(0,3).map(rule => rule[1]); }
 function emptyChat(){
   return `<section class="empty-chat">
     <div class="empty-head"><img class="empty-photo" src="images/architects/${who}.jpg" alt="${esc(role().name)}"><div class="empty-text"><span class="eyebrow">READY / ${esc(role().en)}</span><h2>${esc(role().name)}已就位</h2><p>${esc(role().bio)}</p></div></div>
@@ -260,38 +260,75 @@ function historyPanel(){
   const items = historyItems();
   return `<section class="history-panel"><div class="section"><div><span class="eyebrow">CONVERSATION HISTORY</span><h2>历史问答</h2></div></div>${items.length ? `<div class="history-list">${items.map(item => act(`history:${encodeURIComponent(item.key)}:${item.index}`,`<span>${esc(item.q)}</span><small>${esc(item.time || '')}</small>`,'history-item',historyThread === item.key && selectedTurn === item.index ? 'aria-current="true"' : '')).join('')}</div>` : '<p class="fine">当前还没有历史问答。</p>'}</section>`;
 }
-function chatLog(){
-  const list = messages();
-  if (!list.length) return emptyChat();
-  const item = list[0];
-  return `<section class="turn-panel"><div class="log-head"><span class="eyebrow">CURRENT TURN</span><small>回答来自本地整理的公开资料，不是建筑师本人原话</small></div><article class="message">
-      <div class="question"><span class="bubble-label">你</span>${esc(item.q)}</div>
-      <div class="reply"><img class="reply-photo" src="images/architects/${who}.jpg" alt="${esc(role().name)}"><div class="reply-body"><span class="reply-label">${esc(role().name)}</span><p>${esc(item.a)}</p><small>${esc(item.time || '')}</small></div></div>
-    </article></section>`;
+function replyLinks(item) {
+  const sources=(item.refs || []).map(id=>{
+    const project=dialogue.lookup(id);
+    if (!project) return '';
+    return `<div class="citation">${act('case:'+id,icon('library')+esc(project.name),'case-link')}${out(project.url,'出处')}</div>`;
+  }).join('');
+  const images=(item.images || []).map(({id,group,i})=>{
+    const asset=dialogue.lookup(id)?.[group]?.[i];
+    if (!asset?.path) return '';
+    const title=(group==='diagrams'?'原理示意 · ':'')+asset.title;
+    return act(`zoom-asset:${id}:${group}:${i}`,`<img loading="lazy" src="${esc(asset.path)}" alt=""><span>${esc(title)}</span>${icon('expand')}`,'chat-figure');
+  }).join('');
+  return (images?`<div class="chat-figures">${images}</div>`:'')+(sources?`<div class="citations">${sources}</div>`:'');
+}
+function chatLog() {
+  const list=messages();
+  const waiting=pending?.key===thread();
+  if (!list.length&&!waiting) return emptyChat();
+  const last=list.at(-1);
+  const turns=list.map(item=>`<article class="message">
+    <div class="question">${esc(item.q)}</div>
+    <div class="reply"><img class="reply-photo" src="images/architects/${who}.jpg" alt="">
+      <div class="reply-body"><span class="reply-label">${esc(role().name)} · ${esc(item.engine||'本地资料')}</span>
+      <p>${esc(item.a)}</p>${replyLinks(item)}<small>${esc(item.time)}</small></div>
+    </div></article>`).join('');
+  const retry=webModel.supported&&!webActive&&['unmatched','creative','clarify'].includes(last?.intent);
+  const next=waiting?`<article class="message"><div class="question">${esc(pending.q)}</div>
+      <div class="reply"><img class="reply-photo" src="images/architects/${who}.jpg" alt=""><div class="reply-body">
+      <span class="reply-label">${esc(role().name)} · ${esc(engineLabel())}</span>
+      <p class="stream" role="status">${esc(pending.text||'正在思考…')}</p>
+      <div class="pending">${act('stop','停止生成','link')}</div></div></div></article>`:
+    `<div class="follow-ups">${retry?act('retry-ai',icon('spark')+'用 AI 回答这句','follow-up ai-retry'):''}${(last?.suggestions||[]).map(q=>act('ask:'+q,esc(q)+icon('arrow'),'follow-up')).join('')}</div>`;
+  return `<section class="turn-panel" aria-label="当前对话"><div class="turn-heading">
+    <small>${selectedTurn===null?'最近对话':'正在回看，可接着这条提问'}</small>
+    ${selectedTurn!==null?act('latest','返回最新对话','link'):page==='library'&&!waiting?act('new-topic',icon('plus')+'新话题','link'):''}
+    </div>${turns}${next}</section>`;
 }
 function composer(){
   const activeMode = kind();
-  const placeholder = activeMode === 'review' ? `向 ${role().name} 说明你的方案或待核查项…` : activeMode === 'study' ? '补充项目说明或网页摘录，再提出你的问题…' : `向 ${role().name} 提问…`;
-  const button = activeMode === 'review' ? '核查' : activeMode === 'study' ? '解读' : '发送';
-  return `<form class="composer" data-form="chat"><img class="composer-photo" src="images/architects/${who}.jpg" alt="${esc(role().name)}"><div class="composer-main"><textarea maxlength="1500" aria-label="输入问题" placeholder="${esc(placeholder)}">${esc(drafts[thread()] || '')}</textarea><div class="composer-bottom"><small>Enter 发送　Shift + Enter 换行</small><button class="send" type="submit">${button} ${icon('arrow')}</button></div></div></form>`;
+  const placeholder = activeMode === 'review' ? '描述你的方案，或问一项具体的核查问题…' :
+    page==='library' ? '向我提问，或输入另一个项目名进行对照…' :
+    messages().length?'继续追问，或输入另一个项目名…':'输入项目、设计难题或场地条件，可自由提问…';
+  return `<form class="composer" data-form="chat"><img class="composer-photo" src="images/architects/${who}.jpg" alt=""><div class="composer-main">
+    <textarea maxlength="1500" aria-label="输入问题" placeholder="${esc(placeholder)}">${esc(drafts[thread()] || '')}</textarea>
+    <div class="composer-bottom"><button class="engine-control" type="button" data-act="engine" aria-label="设置回答方式" ${pending?'disabled':''}>${engineLabel()} ⌄</button>${webModel.enabled&&!webActive?'<button class="ai-entry" type="button" data-act="engine">'+icon('spark')+'启用 AI</button>':'<small>Enter 发送　Shift + Enter 换行</small>'}
+    <button class="send" type="submit" ${pending?'disabled':''}>发送 ${icon('arrow')}</button></div></div></form>`;
 }
-function dock(){ return `<div class="dock">${composer()}<p class="dock-note mono">对话保存在本机浏览器 · 输入框始终在工作区底部</p></div>`; }
+function dock(){ return `<div class="dock">${composer()}<p class="dock-note">${useModel?'模型回答请核对出处 · 不会上传图纸':webActive?'AI 在浏览器中运行 · 重要信息请核对出处':'对话保存在当前浏览器 · 建筑师角色为模拟解读'}</p></div>`; }
 function topbar(title,sub,tools=''){ return `<header class="bar"><div><h1>${esc(title)}</h1><small>${esc(sub)}</small></div><div class="tools">${tools}</div></header>`; }
-function ideaView(){ return `<div class="body"><section class="hero"><div class="eyebrow">${esc(role().focus)}</div><h1>把问题变成可以讨论的设计证据</h1><p class="lead">当前对话对象 <b>${esc(role().name)}</b>。回答来自本地整理的公开资料与规则，适合课堂讨论和方案推演；继续说下去就能追问细节。</p></section>${chatLog()}</div>`; }
+function ideaView(){
+  const webTip=webModel.enabled&&!webActive?act('engine',icon('spark')+'想自由聊天或写设计说明？启用 AI 对话 '+icon('arrow'),'ai-tip'):'';
+  return `<div class="body">${messages().length||pending?.key===thread()?'':`<section class="hero"><div class="eyebrow">${esc(role().focus)}</div><h1>今天想解决哪个设计问题？</h1><p class="lead">可以先说说你的想法，或直接查找和对比 ${Object.values(projects).flat().length} 个建筑案例。支持连续追问和放大看图。</p>${webTip}</section>`}${chatLog()}</div>`;
+}
 function studyView(){
-  return `<div class="body"><section class="hero"><div class="eyebrow">CASE / ${esc(role().en)}</div><h1>输入案例网址，开始讨论</h1><p class="lead">添加你想解读的案例链接，再在问题中补充项目说明或网页摘录。</p></section>
-    <form class="url-reader" data-form="study-url"><label for="study-url">案例网址</label><div class="url-row"><input id="study-url" type="url" placeholder="https://example.com/project" value="${esc(studyUrl)}" required><button class="btn primary" type="submit">使用此网址 ${icon('arrow')}</button></div><small>离线演示不会自动抓取或读取网页。请将网页内容粘贴到问题中；网址仅作为本机对话上下文保存。</small></form>
-    ${studyUrl ? `<div class="case-empty"><span class="case-empty-mark">URL / CONTEXT</span><h2>案例网址已添加</h2><p>${esc(studyUrl)}<br>当前不会自动读取网页，请在下方提问时补充项目说明或网页摘录。</p></div>${chatLog()}</div>` : `<div class="case-empty"><span class="case-empty-mark">NO CASE SELECTED</span><h2>尚未添加案例</h2><p>粘贴你希望讨论的项目网址。添加后可继续提问，但离线工作台不会抓取网页内容。</p></div>`}</div>`;
+  return `<div class="body"><section class="hero compact"><div class="eyebrow">CASE / ${esc(role().en)}</div><h1>解读建筑案例</h1><p class="lead">直接输入项目名或粘贴设计说明，也可以用资料库中的来源网址定位案例。</p></section>
+    <form class="url-reader" data-form="study-url"><label for="study-url">案例网址（选填）</label><div class="url-row"><input id="study-url" type="url" placeholder="https://example.com/project" value="${esc(studyUrl)}"><button class="btn" type="submit">${studyUrl?'更新网址':'使用网址'}</button></div>
+    <small>不会自动读取外部网页。清空网址并更新，可返回不带网址的讨论。</small></form>${chatLog()}</div>`;
 }
 function reviewView(){ return `<div class="body"><section class="hero"><div class="eyebrow">EVIDENCE / 05</div><h1>让图纸上的判断逐条成立</h1><p class="lead">上传方案后，逐项勾出你已经在图上标出的证据。这里不打分：只整理还缺什么、下一步画什么，以及 ${esc(role().name)} 会怎么追问。</p></section>${planPanel()}${auditStatus()}${ledger()}${auditActions()}${chatLog()}</div>`; }
 function talkDesk(){
   const content = mode === 'idea' ? ideaView() : mode === 'review' ? reviewView() : studyView();
-  return `${topbar('对话台','与建筑师一起读图、提问、拆解案例',act('export',icon('save')+'导出对话','btn ghost'))}
+  const fresh=messages().length&&!pending?act('new-topic',icon('plus')+'新话题','btn ghost'):'';
+  const picker=act('select-architect',icon('talk')+'换建筑师','btn ghost mobile-picker');
+  return `${topbar('对话台','与建筑师一起读图、提问、拆解案例',picker+fresh+act('export',icon('save')+'导出对话','btn ghost'))}
   <div class="modes">${Object.entries(modes).map(([key,label]) => act(`mode:${key}`,`${icon(key === 'idea' ? 'talk' : key === 'review' ? 'image' : 'library')}${label}`,`mode-tab${mode === key ? ' active' : ''}`,mode === key ? 'aria-current="page"' : '')).join('')}</div>
   <div class="flow scroll">${content}</div>${dock()}`;
 }
 function libraryDesk(){
-  return `${topbar('资料库','浏览本地整理的建筑案例',out('https://www.gooood.cn/','谷德设计网'))}
+  return `${topbar('资料库','浏览本地整理的建筑案例',act('select-architect','换建筑师','btn ghost mobile-picker')+out('https://www.gooood.cn/','谷德设计网'))}
   <div class="flow scroll"><div class="body wide">
     <section class="library-intro"><div class="eyebrow">ARCHIVE</div><h1>从作品进入对话</h1><p class="lead">在中央浏览案例详情；建筑师统一在右侧选择。选中作品后，可在下方继续讨论。</p></section>
     <div class="section"><div><h2>${esc(role().name)} · 代表作品</h2><small>点击卡片查看详情</small></div></div>
@@ -311,7 +348,7 @@ function auditDesk(){
 function contextCard(){
   if (page === 'library') return `<article class="context-card case-card"><span class="eyebrow">正在查看</span>${work().photo ? `<img src="${esc(work().photo)}" alt="">` : `<div class="missing-thumb">\u4e3b\u56fe\u5f85\u6536\u5f55</div>`}<strong>${esc(work().name)}</strong><small>${esc(work().city)} · ${esc(work().year)}</small></article>`;
   if (page === 'audit') return `<article class="context-card"><span class="eyebrow">当前任务</span><strong>方案体检</strong><small>已标注 ${evidenceCount()} / ${total} 项证据</small><p>在中间工作区勾选证据，待补项会列在核查结果里。</p></article>`;
-  const hints = {idea:'提问会从已整理的公开资料与设计规则中组织回答。输入框在中间工作区底部。',review:'先勾选图纸证据，再让建筑师追问缺失的部分。',study:'围绕当前案例提问，回答会引用案例策略与可迁移的设计动作。'};
+  const hints = {idea:'可以跨建筑师比较案例，也能追问图纸、构造和适用条件。',review:'先勾选图纸证据，再让建筑师追问缺失的部分。',study:'围绕当前案例提问，回答会引用案例策略与可迁移的设计动作。'};
   return `<article class="context-card"><span class="eyebrow">当前模式</span><strong>${esc(modes[mode])}</strong><p>${esc(hints[mode])}</p></article>`;
 }
 function context(){
@@ -322,7 +359,7 @@ function context(){
       <div class="profile-info"><strong>${esc(role().name)}</strong><span class="mono">${esc(role().en)}</span><small>${esc(role().focus)}</small></div>
       <p>${esc(role().bio)}</p>
       ${out(role().url,role().source)}
-      <span class="role-tag">模拟角色 · 本地资料</span>
+      <span class="role-tag">模拟角色 · ${engineLabel()}</span>
     </article>
     ${contextCard()}
     ${historyPanel()}
@@ -337,19 +374,161 @@ function render(keepScroll=false){
   const next = $('#desk .flow');
   if (next) next.scrollTop = top;
 }
-function appendMessage(question,answer){ const key = thread(); threads[key] = (threads[key] || []).concat({q:question,a:answer,time:now()}); drafts[key] = ''; historyThread = ''; selectedTurn = null; currentQuestion = question; persist(); }
-function send(question){
-  const value = String(question || '').trim();
-  if (!value) { toast('先输入一个问题或补充说明。'); return; }
-  const activeMode = kind();
-  const answer = activeMode === 'review' ? auditAnswer()
-    : activeMode === 'study' ? studyAnswer(value,studyUrl)
-    : answerQuestion(value);
-  appendMessage(value,answer);
-  render();
-  const flow = $('#desk .flow');
-  if (flow) flow.scrollTop = flow.scrollHeight;
-  $('#desk textarea')?.focus();
+let retryQuestion='';
+function webSettings(notice=''){
+  const dialog=$('#engine');
+  const close=act('close-engine',icon('close'),'viewer-close','aria-label="关闭"');
+  const enable=webActive?'已启用':webModel.ready?'切换到 AI 对话':'下载并启用 AI';
+  const tip=webModel.supported?
+    '首次下载约 550 MB，建议使用 Wi-Fi。文件可缓存在此浏览器中。模型在你的设备上运行，不上传问题或图纸。':
+    '此浏览器不支持网页模型。可以继续使用基础对话，或在较新的 Chrome、Edge、Safari 中打开本页。';
+  dialog.innerHTML=close+`<h2>回答方式</h2>
+    <h3>基础对话${!webActive?' · 当前':''}</h3><p>直接查案例、比较做法、看图纸和核对方案，也可以简单交流。无需下载模型。</p>
+    <h3>AI 对话${webActive?' · 当前':''}</h3><p>适合自由追问、讨论创意和撰写设计说明。使用 ${esc(webModel.name)}，回答可能有误，项目数据请核对来源。</p>
+    <p>${tip}</p>
+    ${notice?'<p role="status" class="engine-warning">'+esc(notice)+'</p>':''}
+    <div class="plan-actions">${webActive?act('use-local','切换至基础对话','btn'):act('close-engine','继续基础对话','btn')}
+      ${webModel.supported&&!webActive?act('use-web',enable,'btn primary'):''}</div>
+    <div class="model-links">${out('ai/licenses.txt','模型与开源许可')}${webModel.supported?act('clear-model','移除模型缓存','link'):''}</div>`;
+  if(!dialog.open)dialog.showModal();
+}
+async function prepareWeb(){
+  if(preparing||pending)return;
+  const dialog=$('#engine');
+  const controller=new AbortController();
+  preparing=controller;
+  const {signal}=controller;
+  dialog.innerHTML=`<h2>准备 AI 对话</h2><p id="web-progress" role="status">检查浏览器缓存…</p>
+    <progress max="100" value="0" aria-label="模型下载进度"></progress>
+    <p>保持此页面打开。已经缓存的部分下次可以接着下载。</p>
+    <div class="plan-actions">${act('cancel-download','取消下载','btn')}</div>`;
+  const cancel=()=>controller.abort();
+  dialog.addEventListener('cancel',cancel,{once:true});
+  try {
+    await webModel.start(signal,(done,total,status)=>{
+      if(signal.aborted||!dialog.open)return;
+      $('#engine progress').value=100*done/total;
+      $('#web-progress').textContent=status||'已准备 '+Math.round(done/1e6)+' / '+Math.round(total/1e6)+' MB';
+    });
+    if(signal.aborted)return;
+    webActive=true;
+    dialog.close();
+    render(true);
+    toast(webModel.saved?'AI 对话已启用。':'AI 已启用。浏览器未能保存全部文件，刷新后可能需要重新加载。');
+    const retry=retryQuestion;
+    retryQuestion='';
+    if(retry)send(retry,true);
+    else $('#desk textarea')?.focus({preventScroll:true});
+  } catch {
+    const cancelled=signal.aborted;
+    controller.abort();
+    webActive=false;
+    webModel.remember(false);
+    if(!cancelled)webSettings('模型未能加载。请检查网络、浏览器存储和可用内存，再点下载重试。基础对话仍然可用。');
+  } finally {
+    dialog.removeEventListener('cancel',cancel);
+    preparing=null;
+  }
+}
+async function settings() {
+  const dialog=$('#engine');
+  if(webModel.enabled){webSettings();return;}
+  const served=location.hostname==='127.0.0.1' || location.hostname==='localhost';
+  const close=act('close-engine',icon('close'),'viewer-close','aria-label="关闭"');
+  dialog.innerHTML=close+'<h2>回答方式</h2><p>检查可用模型…</p>';
+  dialog.showModal();
+  modelInfo=null;
+  if (served) {
+    try {
+      const response=await fetch('/api/model',{signal:AbortSignal.timeout(4000)});
+      if (response.ok) modelInfo=await response.json();
+    } catch {}
+  }
+  if (!dialog.open) return;
+  dialog.innerHTML=close+`<h2>回答方式</h2>
+    <h3>本地检索</h3><p>在案例、图纸和建筑师笔记中查找资料，按问题整理要点。离线可用，不发送对话。</p>
+    <h3>模型辅助</h3>${modelInfo?.model?
+      `<p>${esc(modelInfo.model)} · ${esc(modelInfo.host)}</p><p>启用后会将本次问题、当前话题最近 4 轮文字和相关案例资料发给上述模型服务。评图时包含勾选情况，不含图片。仅本次打开有效。</p>`:
+      `<p>${served?'没有连接到模型。请启动本机 Ollama 并准备一个对话模型，或按 README 配置兼容服务。':'可直接打开网页版使用 AI 对话。使用本机服务时，在项目根目录运行下方命令。'}</p>${out(officialPage,'打开网页版')}<code>node demo/serve.cjs</code>`}
+    <div class="plan-actions">${act('use-local','用本地检索','btn')}${modelInfo?.model?act('use-model','启用模型辅助','btn primary'):''}</div>`;
+}
+function showLast() {
+  const last=$('#desk .message:last-of-type');
+  if(!last)return;
+  if (matchMedia('(max-width:820px)').matches) {
+    const available=innerHeight-($('#sidebar')?.offsetHeight||0)-($('.dock')?.offsetHeight||0);
+    if($('.turn-panel').offsetHeight<=available) $('.turn-panel').scrollIntoView({block:'start'});
+    else last.scrollIntoView({block:'start'});
+  } else last.scrollIntoView({block:'start'});
+}
+async function send(question,retry=false) {
+  const q=String(question||'').trim();
+  if (!q) { toast('先输入一个问题或补充说明。'); return; }
+  if (pending) { toast('请等当前回答完成，或先停止生成。'); return; }
+  const key=thread();
+  const history=retry?messages().slice(0,-1):messages();
+  const local=dialogue.answer({question:q,who,mode:kind(),previous:history.at(-1),evidence,
+    projectId:page==='library'?work().id:null,url:mode==='study'&&page==='talk'?studyUrl:''});
+  const item={q,...local,time:now(),engine:'基础对话',fresh:!history.length||selectedTurn!==null||local.intent==='reset'};
+  const model=useModel?.model;
+  const controller=new AbortController();
+  const direct=['greeting','identity','ack','help','reset','profile','explain-profile','pictures','fact','list','review','preset'];
+  const browserAI=webActive && (retry||!direct.includes(local.intent));
+  if (model || browserAI) {
+    const payload={q,model,host:useModel?.host,role:role().name,focus:role().focus,mode:kind(),history:history.slice(-4).map(({q,a})=>({q,a})),
+      intent:local.intent,brief:local.context?.summary,
+      reference:dialogue.evidenceFor(local),local:local.a};
+    pending={key,q,controller,text:browserAI&&!webModel.ready?'正在载入缓存的 AI 模型…':''};
+    if(drafts[key]?.trim()===q) drafts[key]='';
+    render();
+    showLast();
+    const timer=setTimeout(()=>controller.abort(),browserAI?150000:60000);
+    try {
+      if(browserAI){
+        item.a=await webModel.generate(payload,controller.signal,text=>{
+          if(controller.signal.aborted||pending?.controller!==controller)return;
+          pending.text=text;
+          const output=$('#desk .stream');
+          if(output)output.textContent=text;
+        });
+        item.engine=webModel.name;
+        if(local.intent==='unmatched'||local.intent==='creative'){
+          item.suggestions=[];
+          item.context={...history.at(-1)?.context,...local.context,kind:'conversation',ids:[],topics:[]};
+          delete item.options;
+        }
+      }else{
+        const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(payload),signal:controller.signal});
+        if (!response.ok) throw Error('Model unavailable');
+        const data=await response.json();
+        if (!data.text?.trim()) throw Error('Empty answer');
+        item.a=data.text.trim();
+        item.engine=model;
+      }
+    } catch {
+      toast(controller.signal.aborted?'已停止生成，显示基础回答。':'模型暂不可用，已切换为基础对话。');
+      if(browserAI&&!controller.signal.aborted){
+        webActive=false;
+        await webModel.unload();
+      }
+      if(!browserAI)useModel=null;
+    } finally {
+      clearTimeout(timer);
+      pending=null;
+    }
+  }
+  if(retry&&selectedTurn===null&&threads[key]?.at(-1)?.q===q)threads[key][threads[key].length-1]=item;
+  else threads[key]=[...(threads[key]||[]),item];
+  if (!drafts[key]||drafts[key].trim()===q) drafts[key]='';
+  const current=page!=='audit' && thread()===key;
+  if (current) { historyThread=''; selectedTurn=null; }
+  persist();
+  render(!current);
+  if (current) {
+    showLast();
+    $('#desk textarea')?.focus({preventScroll:true});
+  }
 }
 function clearDrawing(){ if (drawing.startsWith('blob:')) URL.revokeObjectURL(drawing); drawing = ''; filename = ''; sample = false; }
 function resetEvidence(){ evidence = criteria.map(criterion => criterion.evidence.map(() => false)); }
@@ -364,10 +543,17 @@ function openViewer(source, title, asset) {
 }
 
 function downloadMarkdown(){
-  const sections = Object.entries(threads).filter(([,items]) => items?.length).map(([key,items]) => `## ${key}\n\n${items.map(item => `### 提问 · ${item.time || ''}\n\n${item.q}\n\n**回答**\n\n${item.a}`).join('\n\n')}`).join('\n\n');
+  const format = item => {
+    const sources=(item.refs||[]).map(id=>dialogue.lookup(id)).filter(Boolean)
+      .map(p=>`[${p.name}](${p.url})`).join('、');
+    return `### 提问 · ${item.time||''}\n\n${item.q}\n\n**回答 · ${item.engine||'本地资料'}**\n\n${item.a}`+
+      (sources?`\n\n参考案例　${sources}`:'');
+  };
+  const sections = Object.entries(threads).filter(([,items]) => items?.length)
+    .map(([key,items]) => `## ${key}\n\n${items.map(format).join('\n\n')}`).join('\n\n');
   if (!sections) { toast('暂无对话可导出。'); return; }
   const audit = `## 方案证据核查\n\n${criteria.map((criterion,index) => `- ${criterion.title}（${doneCount(evidence[index])}/${criterion.evidence.length}）${criterion.evidence.filter((_,item) => !evidence[index][item]).join('；') || '已齐备'}`).join('\n')}`;
-  const text = `# 绿建大师智能体 · V1.5\n\n${sections}\n\n${audit}\n\n## 使用边界\n\n本文件为离线规则演示记录，回答是公开资料归纳与设计推演，不代表建筑师本人原话。证据核查为手动课堂自评，不代表能耗模拟、规范审查或绿建认证。`;
+  const text = `# 绿建大师智能体 · V1.5\n\n${sections}\n\n${audit}\n\n## 使用边界\n\n回答来自本地资料整理或可选模型辅助解读，不代表建筑师本人原话。证据核查为手动课堂自评，不代表能耗模拟、规范审查或绿建认证。`;
   const anchor = document.createElement('a');
   anchor.href = URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));
   anchor.download = '绿建大师智能体-V1.5-对话记录.md';
@@ -379,11 +565,65 @@ function downloadMarkdown(){
 document.addEventListener('click',event => {
   const button = event.target.closest('[data-act]'); if (!button) return;
   const action = button.dataset.act || ''; const [type,...rest] = action.split(':'); const value = rest.join(':');
-  if (type === 'page') { page = value; historyThread = ''; selectedTurn = null; persist(); render(); return; }
-  if (type === 'mode') { mode = value; page = 'talk'; historyThread = ''; selectedTurn = null; persist(); render(); return; }
-  if (type === 'who') { if (!ids.includes(value)) return; who = value; studyUrl = studyUrls[who] || ''; historyThread = ''; selectedTurn = null; persist(); render(); return; }
-  if (type === 'history') { const index = Number(rest.pop()); historyThread = decodeURIComponent(rest.join(':')); selectedTurn = index; render(); return; }
+
+  if (['page','mode','who','history','pick','case','back-to-talk','engine'].includes(type)) pending?.controller.abort();
+  if (type==='engine'||type==='retry-ai') {
+    retryQuestion=type==='retry-ai'?messages().at(-1)?.q:'';
+    settings(); return;
+  }
+  if(type==='use-web'){prepareWeb();return;}
+  if(type==='cancel-download'){preparing?.abort();$('#engine').close();return;}
+  if(type==='clear-model'){
+    webActive=false;
+    webModel.unload(true).then(()=>webSettings('模型缓存已移除，对话记录仍保留。'))
+      .catch(()=>webSettings('此浏览器不允许管理缓存，请在网站设置中检查存储空间。'));
+    render(true);return;
+  }
+  if (type==='use-local'||type==='use-model'||type==='close-engine') {
+    if(type==='use-local'&&webActive){webActive=false;webModel.unload();}
+    if (type!=='close-engine') useModel=type==='use-model'?modelInfo:null;
+    $('#engine').close();
+    render(true);
+    return;
+  }
+  if (type==='stop') { pending?.controller.abort(); return; }
+  if (type==='new-topic'||type==='latest') {
+    if (type==='new-topic') starts[thread()]=(threads[thread()]||[]).length;
+    selectedTurn=null; historyThread=''; persist(); render();
+    if (type==='latest') showLast();
+    else $('#desk textarea')?.focus({preventScroll:true});
+    return;
+  }
+  if (type==='back-to-talk' && returnToTalk) {
+    ({who,mode,historyThread,selectedTurn}=returnToTalk);
+    studyUrl=studyUrls[who]||'';
+    returnToTalk=null;
+    page='talk'; persist(); render(); showLast(); return;
+  }
+  if (type==='case') {
+    const key=ids.find(k=>projects[k].some(p=>p.id===value));
+    if (!key) return;
+    if (page==='talk') returnToTalk={who,mode,historyThread,selectedTurn};
+    who=key; studyUrl=studyUrls[who]||'';
+    chosen[who]=projects[who].findIndex(p=>p.id===value);
+    historyThread=''; selectedTurn=null;
+    page='library'; persist(); render(); jumpToCasePart('detail'); return;
+  }
+  if (type==='select-architect') {$('#context').scrollIntoView({block:'start'});return;}
+  if (['page','mode','who'].includes(type)) {
+    if(type==='page'){page=value;returnToTalk=null;}
+    if(type==='mode'){mode=value;page='talk';}
+    if(type==='who'){
+      if(!ids.includes(value))return;
+      who=value;studyUrl=studyUrls[who]||'';
+    }
+    historyThread='';selectedTurn=null;persist();render();
+    if(matchMedia('(max-width:820px)').matches)$('#desk').scrollIntoView({block:'start'});
+    return;
+  }
+  if (type === 'history') { const index = Number(rest.pop()); historyThread = decodeURIComponent(rest.join(':')); selectedTurn = index; render(); showLast(); return; }
   if (type === 'pick') {
+    historyThread=''; selectedTurn=null;
     chosen[who] = Number(value);
     persist();
     render();
@@ -403,7 +643,7 @@ document.addEventListener('click',event => {
   }
   if (type === 'zoom-asset') {
     const [projectId, group, index] = rest;
-    const project = projects[who].find(item => item.id === projectId);
+    const project = dialogue.lookup(projectId);
     const asset = project?.[group]?.[index];
     if (asset?.path) openViewer(asset.path, asset.title, asset);
     return;
@@ -433,6 +673,7 @@ document.addEventListener('submit',event => {
   if (!form) return;
   event.preventDefault();
   if (form.dataset.form === 'study-url') {
+    pending?.controller.abort();
     const input = form.querySelector('input[type="url"]');
     if (!input.checkValidity()) { input.reportValidity(); return; }
     studyUrl = input.value.trim();

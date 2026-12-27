@@ -4,11 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b2545">
+  <meta name="description" content="绿建大师 · 与 8 位建筑师的模拟助手讨论方案、比较 48 个建筑案例、查找平面和剖面。">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="images/desk-icon.svg" type="image/svg+xml">
   <meta name="color-scheme" content="light">
   <title>绿建大师 · 设计工作台</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="data.js"></script>
   <script defer src="roles.js"></script>
+  <script defer src="notes.js"></script>
+  <script defer src="dialogue.js"></script>
+  <script defer src="web-model.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -19,6 +25,7 @@
   </div>
   <input id="upload" type="file" accept="image/jpeg,image/png,image/webp" hidden>
   <dialog id="viewer" aria-label="图片预览"></dialog>
+  <dialog id="engine" aria-label="回答方式"></dialog>
   <div id="notice" role="status"></div>
 </body>
 </html>

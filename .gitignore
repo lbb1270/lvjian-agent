@@ -11,3 +11,7 @@
 .env
 .env.*
 !.env.example
+
+# GitHub Pages output and verified build inputs
+_site/
+.pages-cache/
