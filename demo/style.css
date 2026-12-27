@@ -407,7 +407,7 @@ dialog::backdrop{background:#071a3359;backdrop-filter:blur(3px)}
   .nav svg{width:15px;height:15px}
   .nav .nav-index{display:none}
   .foot{display:none}
-  #desk{min-height:560px}
+  #desk{min-height:calc(100vh - 59px);min-height:calc(100dvh - 59px)}
   #desk .flow{overflow:visible}
   .dock{position:sticky;bottom:0;z-index:8;backdrop-filter:blur(10px);background:linear-gradient(180deg,rgba(244,247,252,.35),#f4f7fc 45%);padding:10px 14px 12px}
   .body{padding:22px 16px 34px}

@@ -456,8 +456,11 @@ function showLast() {
   const last=$('#desk .message:last-of-type');
   if(!last)return;
   if (matchMedia('(max-width:820px)').matches) {
-    const available=innerHeight-($('#sidebar')?.offsetHeight||0)-($('.dock')?.offsetHeight||0);
-    if($('.turn-panel').offsetHeight<=available) $('.turn-panel').scrollIntoView({block:'start'});
+    const desk=$('#desk');
+    const remaining=desk.getBoundingClientRect().bottom-last.getBoundingClientRect().top;
+    const available=innerHeight-$('#sidebar').offsetHeight-12;
+    // Keep the composer at the bottom and earlier turns in view for short replies.
+    if(remaining<=available)desk.scrollIntoView({block:'end'});
     else last.scrollIntoView({block:'start'});
   } else last.scrollIntoView({block:'start'});
 }
@@ -472,7 +475,7 @@ async function send(question,retry=false) {
   const item={q,...local,time:now(),engine:'基础对话',fresh:!history.length||selectedTurn!==null||local.intent==='reset'};
   const model=useModel?.model;
   const controller=new AbortController();
-  const direct=['greeting','identity','ack','help','reset','profile','explain-profile','pictures','fact','list','review','preset'];
+  const direct=['greeting','identity','personal','ack','help','reset','profile','explain-profile','pictures','fact','list','review','preset'];
   const browserAI=webActive && (retry||!direct.includes(local.intent));
   if (model || browserAI) {
     const payload={q,model,host:useModel?.host,role:role().name,focus:role().focus,mode:kind(),history:history.slice(-4).map(({q,a})=>({q,a})),

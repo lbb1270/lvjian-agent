@@ -43,7 +43,7 @@ const dialogue = (() => {
     fk:'比如要给村里建一间教室，我会先问当地人，最热的时候大家喜欢在哪儿乘凉？再看附近有什么材料、谁会修屋顶。这样定下来的教室，建成后也有人能照料。'
   };
   const explain=/^(?:那|所以|能不能|可以|能|你|请|请你|帮我|能再|我还是|我|还是|再|具体|你能|能给我|不太|有点|没太|你可以){0,5}(?:怎么说|怎么讲|怎么理解|什么意思|啥意思|为什么|为啥|比如呢|举个例子|举例说明|举个例|说清楚|没听懂|没看懂|听不懂|没明白|不明白|不太懂|没懂|不懂|换个说法|说人话|说得简单|说简单|讲得通俗|说得通俗|通俗|讲简单|简单说|简单讲|简单点|能说简单点|简短|解释|解释下|解释解释|展开讲|展开说|展开|具体说说|详细说说|再说一遍|再讲一遍|再讲讲|继续|然后呢|接着说|还有呢|说说看|举例)(?:一?下|一下子|一点|点|一些|点儿|给我听|吗|呢|呀|吧|啊|呗|好不好|可以吗|嘛){0,4}$/;
-  function chatTurn(q,who,previous,mode,pinned) {
+  function chatTurn(q,who,previous,mode,pinned,raw) {
     const role=roles[who];
     const before=previous?.context||{};
     const project=byId[before.ids?.[0]]||pinned;
@@ -55,20 +55,33 @@ const dialogue = (() => {
     const askName=/^(?:(?:请|能|可以|能不能|麻烦|简单|先|请问|说说|告诉我|那|那么|你能|给我|你可以|你|您|到底|究竟|叫|能先|想知道|能否){0,5})(?:是谁|是哪位|是哪位建筑师|是哪个建筑师|是谁啊|是哪一位|名字|叫什么名字|叫什么|什么名字|怎么称呼|介绍一下自己|介绍下自己|介绍你自己|自我介绍|介绍一下你自己|是ai|是人工智能|是机器人|是真人|是本人|是做什么的|是干什么的|是谁呀)(?:你|自己|一下|下|呀|啊|呢|吗|吧|嘛|好么|可以吗){0,3}$/;
     const canDo=/^(?:你|您|那你|可以|能|现在|那|能否|能不能|请问|请|简单|介绍一下){0,5}(?:有啥用|能干啥|干什么|会啥|做什么|做些什么|帮我什么|帮我做什么|有哪些功能|有什么功能|有什么用|怎么使用|怎么用|能帮我吗|能做什么|能干什么|有什么能力|能做哪些事|会做什么|帮我做点什么|可以做什么|能做些啥|有啥功能|帮忙)(?:呢|吗|呀|啊|吧|嘛)*$/;
     const identity={author:who,kind:'profile',ids:[],topics:[]};
-    if (greeting.test(q)) {
-      const resume=project&&before.kind!=='profile'&&previous?.intent!=='greeting';
-      const message=resume?'你好！我们刚才聊到'+project.p.name+'，要接着聊，还是换个话题？':
-        /在吗|有人吗|在不在/.test(q)?'在的。你想聊什么？':
+    const called=[role.name,role.en,...architects[who].split('|')].map(normalize)
+      .some(name=>q.includes(name)&&greeting.test(q.replace(name,'').replace(/老师|大师/g,'')));
+    const introduction=String(raw).trim().match(/^(?:(?:你好|您好|嗨|哈喽)[，,！!\s]*)?(?:我叫|你可以叫我|叫我|我的名字是|我的名字叫|请叫我|以后叫我|我改名叫)\s*([\p{L}\d·_-]{1,16}?)(?:吧|就好|就行)?[。.!！\s]*$/u);
+    if (introduction&&!/什么|名字吗|什么名字|可以吗|怎么样|帮我|做什么|还是|你好/.test(introduction[1])) {
+      const nickname=introduction[1];
+      return say(nickname+'，你好！很高兴认识你。今天想聊点什么？',[],'personal',{...before,nickname});
+    }
+    if (/^(?:还|你|请问|能|那|记得|知道|还记得|还知道|告诉我|说说|刚才|我说){0,5}(?:我是谁|我叫什么(?:名字)?|我的名字(?:是什么)?|我的称呼)(?:吗|么|啊|呢|呀|嘛)?$/.test(plain)) {
+      return say(before.nickname?'你刚才说可以叫你'+before.nickname+'。':'这个话题里还没听你说过名字。我该怎么称呼你？',[],'personal');
+    }
+    if (greeting.test(q)||called) {
+      const message=/在吗|有人吗|在不在/.test(q)?'在的。你想聊什么？':
         previous?.intent==='greeting'?'我在听。随便说一句你的想法就行，没想好也没关系。':
+        before.nickname?before.nickname+'，你好！今天想聊点什么？':
         mode==='review'?'你好！你想先讨论方案里的哪个地方？':
         mode==='study'?'你好！今天想看哪个项目？可以直接告诉我名字。':'你好！今天想聊点什么？';
-      return say(message,resume?['继续聊这个项目','新话题']:['你是谁？','你能帮我做什么？'],'greeting',resume?before:{});
+      return say(message,['你是谁？','你能帮我做什么？'],'greeting');
     }
+    if (/^(?:你|您|最近|今天|现在|这两天){0,3}(?:怎么样|过得怎么样|过得好吗|还好吗|忙吗|在干嘛|在做什么)(?:啊|呢|呀|嘛)?$/.test(plain)&&/你|您|今天|最近|过得|还好吗|在干嘛/.test(plain))
+      return say('谢谢你问我！我在这儿陪你聊天。你今天过得怎么样？',[],'personal');
+    if (/^(?:可以|想听|给我|请|能不能|聊聊|讲讲|讲一下|说说){1,4}你(?:自己)?的故事(?:吗|吧|呀)?$/.test(plain))
+      return say('我是绿建大师，能陪你一起读图、讨论建筑。我没有自己的生活经历，不过可以从'+role.name+'的一座建筑讲起。想听听'+projects[who][0].name+'的故事吗？',['讲讲'+projects[who][0].name],'identity',identity);
     if (askName.test(plain) || /^(你|您)(是|就是)(凯雷|皮亚诺|马库特|福斯特|杨经文|宋晔皓|麦克唐纳|拉卡顿)(本人)?(吗|么|啊)?$/.test(plain)) {
       const self='我是绿建大师，一名建筑设计助手。我会借鉴'+role.name+'的思路来聊设计，回答属于模拟解读。';
       return say(self,['怎么说？','有哪些代表作？'],'identity',identity);
     }
-    if ((canDo.test(plain) && !(project && /^(怎么用|怎么使用)$/.test(plain))) || /^(你能|你可以|你会|可以|能不能|能)?(聊聊天|陪我聊聊|和我聊聊|随便聊聊|聊天|聊会天|聊两句|陪我聊天)(吗|嘛|么|吧|啊)?$/.test(plain)) {
+    if ((canDo.test(plain) && !(project && /^(怎么用|怎么使用)$/.test(plain))) || /^(?:你能|你可以|你会|可以|能不能|能|我想|我想要|跟你|和你|一起|陪我|我们|咱们|找你|随便){0,4}(聊聊天|聊聊|陪我聊聊|和我聊聊|随便聊聊|聊天|聊会儿?天|聊两句|陪我聊天)(吗|嘛|么|吧|啊)?$/.test(plain)) {
       const talk=/聊/.test(plain);
       return say(talk?'可以啊。最近有什么想聊的，或者有什么事让你卡住了？':'可以陪你推敲方案、比较建筑做法，也能帮你找图纸。比如你说“教室下午太热”，我会和你一起找原因，再想怎么改。你现在在做什么项目？',
         talk?['我还没想好','我想做一个设计']:['帮我梳理一下方案','我想看看代表作'],'help',{kind:'help',author:who});
@@ -130,6 +143,7 @@ const dialogue = (() => {
     roof:['屋顶','屋面','房顶','屋盖','天花','顶棚','屋檐','檐口','天窗','顶层'],
     skin:['幕墙','外墙','立面','表皮','围护','百叶','窗户','玻璃','开口','开窗','阳台','冬季花园'],
     safety:['消防','防火','安全','疏散','抗震','防震','风险','噪声','声学','隔音','抗风','防尘'],
+    noise:['临街','靠马路','路噪','噪声','噪音','车流声','隔声','隔音','太吵','有点吵','很吵','消声'],
     timber:['木结构','木材','竹子','竹材','木构','竹构','竹结构','木梁','竹拱','木屋','竹篷'],
     earth:['土砖','生土','夯土','黏土','粘土','砖墙','红土','砖构'],
     airspace:['中庭','庭院','天井','院落','内院','院子','连廊','外廊','过渡空间','半室外'],
@@ -148,6 +162,7 @@ const dialogue = (() => {
   const useName=/亲子图书馆|乡村图书馆|图书馆|阅览室|书屋|幼儿园|教学楼|教室|小学|中学|学校|校园|民宿|住宅|小区|公寓|别墅|办公楼|办公室|活动室|社区中心|展厅|美术馆|博物馆|医院|公园|住宅楼|房子|客厅|卧室|咖啡馆|书店|食堂|工作室|宿舍|自建房|养老院|菜市场|幼儿活动室|亲子空间|房间/g;
   const cities=/广州|深圳|珠海|东莞|厦门|佛山|福州|杭州|南京|桂林|贵阳|南宁|海口|三亚|上海|北京|青岛|济南|长沙|武汉|西安|成都|重庆|天津|大连|沈阳|兰州|西宁|郑州|南昌|昆明|合肥|苏州|无锡|宁波|哈尔滨|香港|长春|太原|广东|海南|广西|福建|四川|云南|陕西|江苏|浙江|重庆|贵州|湖南|东北|南方|北方|农村|乡村|乡下/g;
   const lastMatch=(s,pattern)=>s.match(pattern)?.at(-1);
+  const sealed=/不能开窗|不让开窗|无法开窗|不开窗|没有窗|无窗|窗(?:户|子)?(?:打?不开|不能开|无法打开|没法开|开不了|不能打开)/;
   const summary=b=>[b.city,b.use,b.people,b.seats,b.area,b.orientation,b.budget,b.closed].filter(Boolean).join(' · ');
   function readBrief(raw,old) {
     const s=String(raw).normalize('NFKC').replace(/\s+/g,'').replace(/不是[^，。；,]{1,12}[，,]?(?:而是|是)/,'');
@@ -160,7 +175,7 @@ const dialogue = (() => {
       area:lastMatch(s,/\d+(?:\.\d+)?(?:平方米|平米|m2|平(?!面))/gi),
       orientation:lastMatch(s,/(?:朝|面向|向)(?:东南|西南|东北|西北|东|西|南|北)|(?:东南|西南|东北|西北|东|西|南|北)(?:向|晒|窗|侧开窗)/g),
       budget:lastMatch(s,/(?:预算|造价|经费)?(?:只有|大约|大概|不超过|约|是|为)?\d+(?:\.\d+)?(?:万元?|元)|预算有限|经费有限|低成本|预算很少|预算紧张/g),
-      closed:/无法开窗|不开窗|不能开窗|没有窗/.test(s)?'不能开窗':/可以开窗|能开窗了/.test(s)?'可以开窗':null
+      closed:sealed.test(s)?'不能开窗':/可以开窗|能开窗了|窗户能开|窗户可以开/.test(s)?'可以开窗':null
     };
     for(const [key,value] of Object.entries(fields)) if(value)b[key]=value;
     return {b,fields,added:Object.values(fields).some(Boolean)};
@@ -173,6 +188,7 @@ const dialogue = (() => {
     const compactReply=(a,suggestions,intent='brief',topics=[])=>({
       a,refs:[],images:[],suggestions,intent,context:{brief:b,kind:'brief',summary:summary(b),topics,ids:[]}
     });
+    if(state.named.length)return null;
     if (/起名|取名|命名|题目|名字|写一|写个|写[段首篇份封]|写[几两三四五十\d]+[个句段首篇份封行]|写点|写成|文案|起个|取个|编[一首个]|作诗|写诗|小诗|小故事|邀请|翻译|润色|列大纲|生成一|做一份|口号|标题|汇报稿|帮我写|帮我改写|设计说明怎么写|创意名|改成.{0,6}风格/.test(q)
         && !/你.{0,4}名字|叫什么名字|他的名字|这个项目的名字|项目名字|哪位|谁的名字/.test(q)) {
       const picks=/起名|取名|命名|标题|起个|取个|名字/.test(q)&&!/邀请|写一|写段|文案|翻译|润色/.test(q);
@@ -185,7 +201,7 @@ const dialogue = (() => {
         return compactReply('欢迎来「'+previous.options[itemIndex(q)]+'」，和我们一起翻开第一本书。',[],'creative');
       return compactReply('这类创作更适合用 AI 对话。你可以告诉我希望写给谁看、篇幅多长，再一起推敲。',[],'creative');
     }
-    if(state.named.length||state.authors.length||state.compare||state.list||graphic.test(q)||state.ordinal!==null||state.other)return null;
+    if(state.general||state.authors.length||state.compare||state.list||graphic.test(q)||state.ordinal!==null||state.other)return null;
     if(!active&&!personal&&!fields.area&&!fields.seats&&!fields.budget)return null;
     if(!active&&!b.use&&!b.people)return null;
     const prior=before.topics||[];
@@ -200,11 +216,23 @@ const dialogue = (() => {
     const kids=/孩子|小朋友|学生|儿童|亲子/.test(b.people||'');
     const school=/学校|教室|小学|中学|教学楼|幼儿园/.test(b.use||'');
     const reading=/书屋|书店|图书馆|阅览/.test(b.use||'');
+    if(active&&explain.test(q)&&!/展开|继续|还有呢|然后|详细/.test(q)) {
+      const simpler=prior.includes('noise')?'把安静的房间放在背街一侧，关窗后也要能换气。':
+        b.closed==='不能开窗'?'窗户打不开，就要用新风设备把室外空气送进来，再把室内的污浊空气排出去。':
+        /西/.test(b.orientation||'')?'先在西窗外挡住下午的阳光，再坐到房间最里面，看看那里还够不够亮。':
+        prior.includes('air')?'画两支箭头，一支从室外指到座位，一支从座位指向出口。再看看中间有没有墙把风挡住。':
+        reading?'入口可以热闹些，里面留给安静看书的人。':
+        school?'先摆好桌椅，坐到最后一排看看黑板，再试试大家一起出门会不会挤。':
+        '先想谁会来、在哪里停留，再画出从入口到那里的一条路。';
+      return compactReply(simpler,[],'brief',topics);
+    }
     const adviceText=[];
     if(b.closed==='不能开窗') adviceText.push('先安排机械新风和排风，保证新鲜空气能经过人坐的位置。普通空调和风扇只能循环室内空气。');
     if(/西/.test(b.orientation||''))adviceText.push('下午的阳光很低，单靠水平屋檐挡不住。可以先在西窗外试竖向遮阳或可调百叶，再检查室内深处的亮度。');
     if(humid.test(b.city)&&!adviceText.length)adviceText.push('当地湿热，先把直晒挡在窗外。下雨时也要留一条可以换气的路径，室外更潮时再考虑除湿。');
-    if(focused||asking) {
+    if(state.topics.includes('noise')&&b.closed==='不能开窗') {
+      adviceText.unshift('先在车流高峰关窗听一听，找出窗缝、墙体或通风口中漏声最明显的位置。新风进气口尽量远离车流，风管加消声措施，再核对实际风量。');
+    } else if((focused||asking)&&!sealed.test(q)) {
       const checks=advice(q,topics,who,state.query);
       adviceText.unshift(...checks.slice(0,1));
     }
@@ -273,14 +301,21 @@ const dialogue = (() => {
     for(const row of named) for(const name of [...row.names].sort((a,b)=>b.length-a.length)) subject=subject.replaceAll(name,' ');
     for(const id of authors) for(const name of architects[id].split('|')) subject=subject.replaceAll(normalize(name),' ');
     const previous = (context?.ids||[]).map(id=>byId[id]).filter(Boolean);
-    const other = /换个|另一个|换一|再推荐|还有什么案例|再举|其他案例|别的案例/.test(q);
+    const general=/电影(?!院)|电视剧|游戏(?!室)|小说|音乐(?!厅)|歌曲|纪录片|书籍|[几一两二三四五\d]本.{0,12}书|读物|餐厅推荐|美食|旅游攻略|笑话|食谱|故事书/.test(subject);
+    const wantsAdvice=/方法|做法|措施|建议|思路|方案|技巧|颜色|名字|策略|材料|办法|要点|理由/.test(subject);
+    const cases=/项目|案例|作品|建筑(?!师|设计|材料)|实例|范例|代表作/.test(subject);
+    const other=!general&&(!wantsAdvice||cases)&&/换个|另一个|换一|再推荐|还有什么案例|再举|其他案例|别的案例/.test(q)&&
+      (cases||previous.length>0);
     const compare = /对比|比较|区别|异同|差异|哪[个座种一]更|怎么选|各自|优劣|相比|一样吗|不同之处|vs/.test(q);
     const ordinal=itemIndex(subject);
-    const list = ordinal===null&&!graphic.test(q)&&!other&&/推荐|哪些项目|哪些案例|哪些作品|哪几|代表作|几个案例|[两二三23][个座所栋]|列举|作品集/.test(subject);
     let topics=topicsOf(subject);
+    const wantsList=/推荐|哪些|哪几|有什么|代表作|[几两二三四五六2-6][个座所栋项]|列举|作品集|举例|找[一1]/.test(subject);
+    const list=ordinal===null&&!graphic.test(q)&&!other&&!general&&wantsList&&
+      (/代表作|作品集|哪些作品|有哪些(?:项目|案例)|几个案例/.test(subject)||
+       !wantsAdvice&&(cases||topics.some(t=>typeKeys.has(t))||authors.length>0));
     const more=ordinal!==null||compare||explain.test(subject)||change.test(subject)||humid.test(subject)||nextTopics.test(subject)||graphic.test(subject)||numberQuery.test(subject)||
       /还有什么|具体说|详细说|能否再|再深入|再解释|讲清楚|谁建|谁是建筑师|哪一年|哪儿|这座|该项目|该案例|这个方案|用在我的/.test(subject);
-    const follow = !!previous.length && !authors.length && !/换个话题|重新开始|新问题/.test(q) &&
+    const follow = !!previous.length && !authors.length && !general && !(wantsList&&wantsAdvice&&!cases) && !/换个话题|重新开始|新问题/.test(q) &&
       (more || other || (subject.length<=12 && topics.length>0 && !topics.some(t=>typeKeys.has(t))));
     if ((follow || named.length && /呢|也一样|同样/.test(subject)) && (!topics.length||other||change.test(subject)||/如果|预算|换成/.test(subject))) {
       topics=compact([...topics,...(context?.topics||[])]).slice(0,6);
@@ -313,15 +348,15 @@ const dialogue = (() => {
     const explicit = !!(named.length||authors.length||rows.length);
     // An incidental two-character match in the archive should not become a factual answer.
     const archiveTerm=query.words.some(w=>index.some(row=>row.primary.includes(w)));
-    const canSearch = ordinal===null && (topics.length || archiveTerm || list ||
+    const canSearch = !general&&ordinal===null && (topics.length || archiveTerm || list ||
       /绿色建筑|可持续|被动式|节能|绿建|作品|典型案例|适老|无障碍|建筑设计.*入门/.test(subject) ||
       (query.words.length>=2 && /建筑|设计|空间|案例|项目|建造|房|楼|墙|窗|气候|场地|图纸|工程/.test(subject)));
     if (!rows.length && canSearch) {
       const pool=all.filter(row=>!other || !previous.includes(row));
-      const count=/[两二2][个座所栋]/.test(subject)||compare?2:list?3:1;
+      const count=compare?2:list?(/[一1][个座所栋项]/.test(subject)?1:/[两二2][个座所栋项]/.test(subject)?2:3):1;
       rows=pool.slice(0,count);
     }
-    return {rows,authors,subject,query,topics,explicit,named,compare,list,follow,ordinal,other};
+    return {rows,authors,subject,query,topics,explicit,named,compare,list,follow,ordinal,other,general,wantsAdvice};
   }
 
   // Keep design advice separate from factual statements about a built project.
@@ -355,8 +390,14 @@ const dialogue = (() => {
       out.push('绿色建筑要在建造、使用和更新全过程中减少资源消耗与环境影响，同时提供健康舒适的空间。可以先选一项实际问题，例如夏季过热，记录现状，再用相同天气和使用人数比较改造前后的舒适度与能耗。');
     if (/建筑设计.*入门|设计从哪开始/.test(q))
       out.push('先选一间熟悉的房间，量出长宽、门窗和家具，画一张平面和一张剖面。记录一天中最不舒服的时段，提出两个改法，再用同一个指标比较。');
-    if (/不能开窗|不让开窗|窗户打不开|无法开窗|不开窗|没有窗|无窗/.test(q))
+    if (has('noise'))
+      out.push('临街一侧可以先放走廊、储藏或卫生间，把卧室、阅读区等安静空间放到背街面。分别在早晚高峰测量开窗和关窗时的噪声，再核对窗框密封和新风口消声。');
+    if (sealed.test(q))
       return ['关窗后先确认室外新风从哪进入、污浊空气从哪排出。普通分体空调和循环风扇无法补充室外新风。','按最大使用人数核对机械新风量，把送风口和排风口分开布置，检查气流能否经过人员活动区。再核对过滤、消声和停机时的替代措施。'];
+    if (has('energy')&&/措施|方法|做法|怎么做|怎么节能|推荐|省电|建议|策略/.test(q))
+      out.push('可以先试三件事。\n1. 按朝向设置外遮阳，减少夏季空调负荷。\n2. 核查屋面保温和窗框密封，减少冷热损失，同时保留必要的新风。\n3. 靠窗照明分区控制，白天自然光够用时关掉这一排灯。');
+    if (has('sun')&&/推荐|哪些|做法|方法|措施|几种/.test(q))
+      out.push('南向高角度日照可以用水平挑檐，东西向低角度日晒可试竖向挡板，日照变化大时可以用可调外百叶。先选一天最晒的时刻，比较三种做法在窗上的投影。');
     if (/适老|无障碍|轮椅|老人|老年人/.test(q))out.push('先跟着一位行动不便的住户，从街道走到家门口，记录每处台阶、门槛、转弯、休息点和照明盲区。优先打通一条连续无障碍路径，再评估加装电梯对结构和疏散的影响。');
     if (/被动式设计|被动设计|被动策略|被动式建筑/.test(q))out.push('被动式设计利用朝向、体形、围护和自然光风来减少冷热和照明需求。先画一天里最难受的时段，找出热量从哪进入、从哪散失，再选遮阳、保温或通风措施。');
     if (/热压|烟囱效应|热空气|拔风/.test(q))out.push('空气受热后密度降低，浮力使它上升。高处有排风口、低处有补风口时，温差和开口高差才能形成持续的热压通风。室内外温差很小时，这股动力会减弱。');
@@ -469,11 +510,17 @@ const dialogue = (() => {
     return notes.join('\n\n')+'\n\n判断只依据文字说明和勾选记录，未自动识别图像。';
   }
 
-  function answer({question,who,mode='idea',projectId,url='',previous,evidence=[]}) {
+  function answer(options) {
+    const reply=respond(options);
+    const nickname=options.previous?.context?.nickname;
+    if(nickname&&reply.intent!=='reset'&&!reply.context.nickname)reply.context.nickname=nickname;
+    return reply;
+  }
+  function respond({question,who,mode='idea',projectId,url='',previous,evidence=[]}) {
     const q=normalize(question);
     const role=roles[who];
     const pinned=byId[projectId]||resolveURL(url);
-    const turn=chatTurn(q,who,previous,mode,pinned);
+    const turn=chatTurn(q,who,previous,mode,pinned,question);
     if(turn)return turn;
     const state=findCases(q,who,previous?.context,pinned);
     let {rows,topics}=state;
@@ -505,7 +552,7 @@ const dialogue = (() => {
         return output();
       }
     }
-    const personal = change.test(subject)||humid.test(subject)||/我的|我要|我想|我在|我有|我们|准备做|帮我设计|预算有限|没有预算|如何应用|如果|换成|怎么改(?!造)|如何改(?!造)|优化|借鉴|启发|推荐做法|建议|怎么验证|怎么办|不能开窗|无法开窗/.test(q);
+    const personal = change.test(subject)||humid.test(subject)||sealed.test(q)||/我的|我要|我想|我在|我有|我们|准备做|帮我设计|预算有限|没有预算|如何应用|如果|换成|怎么改(?!造)|如何改(?!造)|优化|借鉴|启发|推荐做法|建议|怎么验证|怎么办|推荐.*(?:措施|策略|办法|做法|方法)/.test(q);
     const method=/理念|设计方法|设计流程|怎么做方案|如何做方案|你的风格|擅长|设计思路|你是谁|介绍.{0,4}自己|你能做什么|你是做什么|个人简介|帮我.{0,4}方案/.test(q);
     if (mode!=='review'&&!preset&&!pinned&&!named.length&&!follow&&!topics.length &&
         (method || authors.length&&!list)) {
@@ -527,6 +574,7 @@ const dialogue = (() => {
       result.intent='unmatched';
       if (ordinal!==null) parts.push('上轮没有对应的案例。可以直接输入项目名称，或先让我推荐几个选项。');
       else if (unknownTitle) parts.push('没有匹配到这个项目的档案。可以换用中英文全名，或贴出项目说明并指出你最想了解的做法。');
+      else if(state.general)parts.push('这个问题超出了建筑案例库的范围。启用 AI 对话后，可以直接接着聊这个话题。');
       else if(graphic.test(q)) parts.push('想看哪座建筑的图纸？可以输入项目名和图纸种类，例如“关西机场的剖面图”。');
       else parts.push('我还不确定你想了解哪一部分。可以再说一句背景吗？');
       result.suggestions=['你能帮我做什么？','聊聊你的设计方法'];
@@ -548,7 +596,11 @@ const dialogue = (() => {
       if (!adviceText.length && rows.length===1 && personal) adviceText.push(rows[0].p.action);
       if (compare && rows.length>1 && /更适合|怎么选/.test(subject))
         adviceText.unshift('从现有资料还无法判定哪一个在你的场地表现更好。建议用同一组天气、人数和使用时段来比较。');
-      if(adviceText.length)parts.push(adviceText.join('\n\n'));
+      if(adviceText.length) {
+        parts.push(adviceText.join('\n\n'));
+        if(!explicit&&!list&&!other&&!compare&&!showImages&&mode!=='review'&&
+            (state.wantsAdvice||personal)&&!/案例|参考|举例|项目|实例/.test(subject))rows=[];
+      }
     }
     if (!explicit && !preset && rows.length===1 && !query.words.length && !topics.length && !list) rows=[];
     if (list&&rows.length>3&&!/代表作|作品集|所有|全部/.test(q))rows=rows.slice(0,3);
@@ -556,7 +608,7 @@ const dialogue = (() => {
       const {p,key,notes}=row;
       result.refs.push(p.id);
       const v=visuals(p,subject,query);
-      const detail=(!showImages&&!isAdvice&&!preset)?fact(row,subject,query):'';
+      const detail=(explicit&&!list&&!other&&!showImages&&!isAdvice&&!preset)?fact(row,subject,query):'';
       if (detail) result.intent='fact';
       let text=detail||bestText(row,subject,query);
       if (justImages) text=describeImages(p,v,subject);

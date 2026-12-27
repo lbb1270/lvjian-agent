@@ -100,8 +100,14 @@ async function build() {
   });
   await Promise.all([wasm(dir),parts(dir)]);
   const index=path.join(output,'index.html');
-  const html=(await fsp.readFile(index,'utf8')).replace('<html lang="zh-CN">','<html lang="zh-CN" data-web-ai="true">');
+  let html=(await fsp.readFile(index,'utf8')).replace('<html lang="zh-CN">','<html lang="zh-CN" data-web-ai="true">');
   if(!html.includes('data-web-ai="true"')) throw Error('Missing website flag');
+  // Each HTML update must select the matching browser code, even on a cached visit.
+  for (const name of publicFiles.filter(file=>/\.(?:js|css)$/.test(file))) {
+    const tag=(await digest(path.join(output,name))).slice(0,12);
+    if(!html.includes('"'+name+'"'))throw Error('Missing browser asset '+name);
+    html=html.replace('"'+name+'"','"'+name+'?v='+tag+'"');
+  }
   await fsp.writeFile(index,html);
   console.log('Built _site with verified Qwen3.5-0.8B weights and runtime.');
 }

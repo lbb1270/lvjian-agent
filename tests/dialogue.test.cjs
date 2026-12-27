@@ -169,3 +169,51 @@ test('创作、口头补充和案例搜索相互区分',()=>{
   assert.equal(follow(caseTurn,'能讲简单点吗？').context.ids[0],'fk0');
   assert.equal(follow(caseTurn,'怎么说').images.length,0);
 });
+test('称呼和闲聊只保留在当前话题，问候不带无关资料',()=>{
+  for(const [who,role] of Object.entries(roles)){
+    for (const q of ['你好，'+role.name,role.name+'老师，您好']) {
+      assert.equal(ask(q,{who}).intent,'greeting',q);
+    }
+  }
+  for(const q of ['凯雷你好','我想跟你聊聊天','今天过得怎么样','我叫什么名字']) {
+    const reply=ask(q,{who:'fk'});
+    assert.equal(reply.refs.length,0);
+    assert.notEqual(reply.intent,'unmatched');
+  }
+  const me=ask('你好，我叫小明');
+  const design=follow(me,'甘多小学有什么图纸？');
+  assert.match(follow(design,'你还记得我的名字吗').a,/小明/);
+  assert.match(follow(follow(design,'叫我小陈吧'),'我叫什么').a,/小陈/);
+  assert.doesNotMatch(follow(follow(design,'新话题'),'我叫什么名字').a,/小明|小陈/);
+  assert.equal(ask('帮我写一段关于甘多小学的介绍').refs.join(','),'fk0');
+});
+test('推荐具体做法、其他话题和找多个案例分别处理',()=>{
+  const caseTurn=ask('甘多小学的屋顶');
+  for(const q of ['推荐三部电影','再推荐几本和图书馆有关的书','推荐两个游戏','推荐几个关于建筑的电影']){
+    const reply=follow(caseTurn,q);
+    assert.equal(reply.intent,'unmatched',q);
+    assert.equal(reply.refs.length+reply.images.length,0,q);
+  }
+  for(const [q,expected] of [['推荐几个节能措施',/外遮阳.*\n.*保温.*\n.*照明/],['推荐几种遮阳做法',/外百叶/]]){
+    const reply=follow(caseTurn,q);
+    assert.equal(reply.intent,'advice');
+    assert.equal(reply.refs.length,0);
+    assert.match(reply.a,expected);
+    assert.doesNotMatch(reply.a,/数值|不足以确认/);
+  }
+  assert.equal(ask('推荐两个有趣的建筑项目').refs.length,2);
+  assert.equal(ask('推荐一个住宅案例').refs.length,1);
+  assert.equal(ask('帮我找两座学校').refs.length,2);
+});
+test('简化上文并在临街噪声建议中保留不能开窗的限制',()=>{
+  const design=ask('我在广州有间教室，西晒严重');
+  const shorter=follow(design,'讲简单点');
+  assert.ok(shorter.a.length<design.a.length);
+  assert.match(shorter.a,/西窗/);
+  const closed=follow(shorter,'窗户不能开');
+  assert.match(closed.a,/机械新风/);
+  const street=follow(closed,'而且靠马路有点吵');
+  assert.match(street.a,/消声/);
+  assert.doesNotMatch(street.a,/开窗和关窗/);
+  assert.match(follow(street,'你还记得我的要求吗').a,/广州.*教室.*西晒.*不能开窗/);
+});
