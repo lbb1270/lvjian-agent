@@ -80,7 +80,8 @@ async function pictureResponse(request) {
 self.addEventListener('fetch',event=>{
   const req=event.request;
   if(req.method!=='GET'||!req.url.startsWith(root))return;
-  const clean=req.url.split('?')[0];
+  // A navigation can include the library fragment even when the network URL does not.
+  const clean=req.url.split(/[?#]/,1)[0];
   if(req.mode==='navigate'&&(clean===root||clean===entry)){
     event.respondWith(pageResponse(req));
   }else if(portraits.has(req.url)){
