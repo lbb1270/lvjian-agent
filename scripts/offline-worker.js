@@ -1,7 +1,6 @@
 'use strict';
 
-// build-site.cjs prepends a release id and the public site shell. No questions,
-// uploaded plans, API calls, or optional model binaries are intercepted.
+// Only public static files in this site's scope are cached.
 const root=self.registration.scope;
 const prefix='lvjian:site:'+root;
 const shellKey=prefix+release;
@@ -9,7 +8,20 @@ const imagesKey='lvjian:pictures:'+root;
 const absolute=path=>new URL(path,root).href;
 const entry=absolute('index.html');
 const known=new Set(shell.map(absolute));
+const portraits=new Set(avatars.map(absolute));
 const picturePrefix=absolute('images/projects/');
+
+// A large portrait must not delay installation of the text and reports.
+// Reuse the normal HTTP cache after the page has requested its images.
+self.addEventListener('message',event=>{
+  if(event.data!=='cache-portraits')return;
+  event.waitUntil((async()=>{
+    const cache=await caches.open(shellKey);
+    await Promise.allSettled([...portraits].map(async url=>{
+      if(!await cache.match(url))await cache.add(new Request(url,{credentials:'omit'}));
+    }));
+  })());
+});
 
 self.addEventListener('install',event=>{
   event.waitUntil((async()=>{
@@ -36,7 +48,7 @@ self.addEventListener('activate',event=>{
 
 async function pageResponse(request) {
   try {
-    const response=await fetch(request);
+    const response=await fetch(request,{cache:'no-cache',signal:AbortSignal.timeout(8000)});
     if(response.ok)return response;
   }catch{}
   const cached=await caches.match(entry,{cacheName:shellKey});
@@ -66,6 +78,14 @@ self.addEventListener('fetch',event=>{
   const clean=req.url.split('?')[0];
   if(req.mode==='navigate'&&(clean===root||clean===entry)){
     event.respondWith(pageResponse(req));
+  }else if(portraits.has(req.url)){
+    event.respondWith((async()=>{
+      const hit=await caches.match(req,{cacheName:shellKey}).catch(()=>null);
+      if(hit)return hit;
+      try{return await fetch(req);}catch{
+        return (await caches.match(absolute('images/desk-icon.svg'),{cacheName:shellKey}))||Response.error();
+      }
+    })());
   }else if(known.has(req.url)&&req.url!==entry){
     event.respondWith(caches.match(req,{cacheName:shellKey}).then(hit=>hit||fetch(req)).catch(()=>fetch(req)));
   }else if(req.destination==='image'&&clean.startsWith(picturePrefix)&&/\.(?:webp|jpg|jpeg|svg|png)$/i.test(clean)){
