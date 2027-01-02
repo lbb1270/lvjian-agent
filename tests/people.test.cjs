@@ -6,16 +6,23 @@ const path = require('node:path');
 const vm = require('node:vm');
 const read = file => fs.readFileSync(path.join(__dirname,'..','_site',file),'utf8');
 
-function library(){
+function library(overrides={}){
   const stub = {addEventListener(){}};
   const env = {
     document:{...stub,querySelector:()=>stub}, window:stub,
     location:{hash:'#reading'}, currentChat:()=>'', restoreModel:()=>({then(){}}),
-    localStorage:{getItem:()=>null,setItem(){}}
+    localStorage:{getItem:()=>null,setItem(){}},trackChat(){},...overrides
   };
-  const js = ['roles.js','data.js','people.js','app.js'].map(read).join('\n');
+  const js = ['roles.js','data.js','people.js','knowledge.js','studio.js','app.js'].map(read).join('\n');
   return vm.runInNewContext(js + `
+    showTurn = toast = ()=>{};
     ({page,roles,peopleReadings,readingAnswer,readingMarkdown,esc,
+      async ask(q,cancel=false){
+        const run = send(q);
+        if (cancel) cancelJob(thread());
+        await run;
+        return {messages:threads[thread()]||[],error:chatErrors.get(thread())};
+      },
       renderFor(id) {who = id; return readingPanel();}})
   `,env,{timeout:5000});
 }
@@ -125,4 +132,46 @@ test('All collections offer the same classroom PDF without preloading it',()=>{
     assert.equal(panel.split('href="'+pdf+'"').length,2);
     assert.ok(panel.includes('download="绿建大师-建筑师拓展阅读.pdf"'));
   }
+});
+
+test('The configured chat receives only matched readings and preserves cancellation and file errors',async()=>{
+  const calls = [];
+  let attachment = '';
+  const {ask,peopleReadings} = library({
+    modelConfig:{online:true,model:'test'}, AbortController,
+    authorizedText:async()=>{ if (attachment instanceof Error) throw attachment; return attachment; },
+    callModel:async(cfg,system,history,prompt,images,signal)=>{
+      calls.push({system,history,prompt,images});
+      if (calls.length===1) return 'model text';
+      if (signal.aborted) signal.throwIfAborted();
+      throw Error('provider unavailable');
+    }
+  });
+  const q = '拉卡顿怎么看电影？';
+  const {body,url} = peopleReadings.lv[1];
+  const first = await ask(q);
+  assert.equal(first.messages[0].a,'model text');
+  assert.equal(calls[0].prompt,q);
+  assert.equal(calls[0].images.length,0);
+  assert.ok(calls[0].system.includes(body) && calls[0].system.includes(url));
+  assert.equal(Object.values(peopleReadings).flat().filter(r=>calls[0].system.includes(r.body)).length,1);
+  const failed = await ask('皮亚诺怎样造出第一条帆船？');
+  assert.equal(calls[1].history.length,2);
+  assert.match(failed.messages[1].source,/在线请求失败/);
+  assert.ok(failed.messages[1].a.includes(peopleReadings.rp[0].url));
+  const cancelled = await ask(q,true);
+  assert.match(cancelled.error,/取消/);
+  assert.equal(cancelled.messages.length,2);
+  attachment = Error('access denied');
+  assert.match((await ask(q)).error,/access denied/);
+  assert.equal(calls.length,2);
+  attachment = 'file text';
+  assert.match((await ask(q)).error,/provider unavailable/);
+  assert.equal(calls.length,3);
+  attachment = '';
+  const general = await ask('这个项目怎样通风？');
+  assert.match(general.error,/provider unavailable/);
+  assert.match(calls[3].system,/案例解读/);
+  assert.ok(!calls[3].system.includes(body));
+  assert.equal(general.messages.length,2);
 });

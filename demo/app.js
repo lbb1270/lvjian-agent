@@ -466,8 +466,8 @@ async function send(question){
   historyThread=''; selectedTurn=null; chatErrors.delete(key);
   trackChat(key);
   drafts[key]='';
+  const reading = page === 'library' || kind() === 'idea' ? readingAnswer(value,who) : '';
   if(!modelConfig.online){
-    const reading = page === 'library' || kind() === 'idea' ? readingAnswer(value,who) : '';
     if (reading) {
       appendMessage(key,value,reading,'离线 · 人物资料转述');
       return showTurn();
@@ -477,17 +477,24 @@ async function send(question){
     return showTurn();
   }
   const cfg={...modelConfig};
-  const {system,history,prompt,images}=chatRequest(value,key);
+  const {system,history,prompt,images}=chatRequest(value,key,reading);
   const job=startJob(key);
   job.question=value;
   showTurn();
+  let fallback='';
   try{
     const attachment=await authorizedText(key,value,cfg,job.signal);
     job.signal.throwIfAborted();
+    // Only substitute a public reading for a failed model call, never a file or approval error.
+    if (!attachment) fallback=reading;
     const answer=await callModel(cfg,system,history,prompt+attachment,images,job.signal);
     job.signal.throwIfAborted();
     appendMessage(key,value,answer,'在线 · '+cfg.model+(images.length?' · 含图纸':''));
   }catch(err){
+    if (fallback && !job.signal.aborted) {
+      appendMessage(key,value,fallback,'在线请求失败 · 已显示资料库原文转述');
+      return;
+    }
     const message=job.signal.aborted?'请求已取消':'在线请求失败：'+err.message;
     chatErrors.set(key,message);
     drafts[key] ||= value;
