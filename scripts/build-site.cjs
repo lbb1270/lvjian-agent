@@ -46,6 +46,8 @@ function build() {
     shell.push(tag);
   }
   write('markdown-it.LICENSE',source('markdown-it.LICENSE'));
+  // Only fetch the classroom handout when a reader asks to download it.
+  write('architect-readings.pdf',source('architect-readings.pdf'));
   fs.cpSync(path.join(demo,'images'),path.join(output,'images'),{
     recursive:true,filter:file=>{
       const st=fs.lstatSync(file);

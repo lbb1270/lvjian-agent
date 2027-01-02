@@ -366,7 +366,10 @@ function readingPanel(){
           <p>${esc(item.body)}</p>
           ${source(item)}
         </article>`).join('')}
-        <p class="reading-note">本栏为公开资料的中文转述。引用原话时，请核对所附原文。</p>
+        <footer class="reading-note">
+          <p>本栏为公开资料的中文转述。引用原话时，请核对所附原文。</p>
+          <a class="link" data-act="reading-book" href="architect-readings.pdf" download="绿建大师-建筑师拓展阅读.pdf">${icon('save')} 下载全部 ${ids.length} 组（PDF）</a>
+        </footer>
       </details>
     </div>
   </section>`;
@@ -540,6 +543,11 @@ document.addEventListener('click',event => {
   if (type === 'mode') { mode = value; page = 'talk'; historyThread = ''; selectedTurn = null; persist(); render(); return; }
   if (type === 'who') { selectArchitect(value); return; }
   if (type === 'export-reading') { downloadReading(); return; }
+  if (type === 'reading-book' && location.protocol !== 'file:' && navigator.onLine === false) {
+    event.preventDefault();
+    toast('下载整本 PDF 需要联网。离线时可用「导出人物资料」保存当前人物的故事和出处。');
+    return;
+  }
   if (type === 'history') { const index = Number(rest.pop()); historyThread = decodeURIComponent(rest.join(':')); selectedTurn = index; render(); return; }
   if (type === 'pick') {
     historyThread=''; selectedTurn=null;

@@ -108,3 +108,21 @@ test('The worker serves the offline shell for a #reading navigation, never an ex
   assert.equal(navigate('https://source.example.org/#reading'),undefined);
   assert.equal(navigate(scope+'unknown#reading'),undefined);
 });
+
+test('All collections offer the same classroom PDF without preloading it',()=>{
+  const pdf = 'architect-readings.pdf';
+  const file = folder=>fs.readFileSync(path.join(__dirname,'..',folder,pdf));
+  const book = file('_site');
+  assert.equal(book.subarray(0,5).toString(),'%PDF-');
+  assert.ok(book.equals(file('demo')));
+  const shell = vm.runInNewContext(read('sw.js').split('\n')[0] + ';shell');
+  assert.ok(!shell.some(name=>name.startsWith(pdf)));
+  const template = fs.readFileSync(path.join(__dirname,'..','scripts','reading-book.html'),'utf8');
+  for (const data of ['roles.js','people.js']) assert.ok(template.includes('src="../demo/'+data+'"'));
+  const {roles,renderFor} = library();
+  for (const id of Object.keys(roles)) {
+    const panel = renderFor(id);
+    assert.equal(panel.split('href="'+pdf+'"').length,2);
+    assert.ok(panel.includes('download="绿建大师-建筑师拓展阅读.pdf"'));
+  }
+});
