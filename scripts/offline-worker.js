@@ -10,6 +10,7 @@ const entry=absolute('index.html');
 const known=new Set(shell.map(absolute));
 const portraits=new Set(avatars.map(absolute));
 const picturePrefix=absolute('images/projects/');
+const previewPrefix=absolute('previews/images/projects/');
 
 // A large portrait must not delay installation of the text and reports.
 // Reuse the normal HTTP cache after the page has requested its images.
@@ -26,7 +27,7 @@ self.addEventListener('message',event=>{
 self.addEventListener('install',event=>{
   event.waitUntil((async()=>{
     const cache=await caches.open(shellKey);
-    await cache.addAll([...known].map(url=>new Request(url,{cache:'reload',credentials:'omit'})));
+    await cache.addAll([...known].map(url=>new Request(url,{cache:url===entry?'reload':'default',credentials:'omit'})));
     const page=await (await cache.match(entry)).text();
     // Deployment edges can momentarily serve different releases. Keep the older worker
     // active until all the scripts referenced by this page can be used offline.
@@ -56,17 +57,21 @@ async function pageResponse(request) {
 }
 
 async function pictureResponse(request) {
-  const cached=await caches.match(request,{cacheName:imagesKey}).catch(()=>null);
+  const preview=request.url.startsWith(previewPrefix);
+  const cacheName=preview?shellKey:imagesKey;
+  const cached=await caches.match(request,{cacheName}).catch(()=>null);
+  if(cached && (preview||!self.navigator.onLine))return cached;
   try {
     const response=await fetch(request);
     if(response.ok&&response.headers.get('content-type')?.startsWith('image/')){
-      try {await (await caches.open(imagesKey)).put(request,response.clone());}catch{}
+      try {await (await caches.open(cacheName)).put(request,response.clone());}catch{}
       return response;
     }
     if(cached)return cached;
     return response;
   }catch{
     if(cached)return cached;
+    if(preview)return Response.error(); // Retry the original via the image element.
     return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="540" height="280"><rect width="100%" height="100%" fill="#f4f7fc"/><text x="50%" y="52%" font-size="21" font-family="sans-serif" fill="#38475d" text-anchor="middle">此图未缓存，联网后再查看</text></svg>',
       {headers:{'Content-Type':'image/svg+xml; charset=utf-8','Cache-Control':'no-store'}});
   }
@@ -88,7 +93,7 @@ self.addEventListener('fetch',event=>{
     })());
   }else if(known.has(req.url)&&req.url!==entry){
     event.respondWith(caches.match(req,{cacheName:shellKey}).then(hit=>hit||fetch(req)).catch(()=>fetch(req)));
-  }else if(req.destination==='image'&&clean.startsWith(picturePrefix)&&/\.(?:webp|jpg|jpeg|svg|png)$/i.test(clean)){
+  }else if(req.destination==='image'&&(clean.startsWith(picturePrefix)||clean.startsWith(previewPrefix))&&/\.(?:webp|jpg|jpeg|svg|png)$/i.test(clean)){
     event.respondWith(pictureResponse(req));
   }
 });

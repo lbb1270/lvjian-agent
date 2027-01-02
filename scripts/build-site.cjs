@@ -6,6 +6,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {Script}=require('node:vm');
+const {execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..');
 const demo=path.join(root,'demo');
 const output=path.join(root,'_site');
@@ -24,6 +25,12 @@ function build() {
   for(const name of files){
     if(!/^[a-z0-9.-]+\.(?:js|css)$/i.test(name))throw Error('Unexpected dependency '+name);
     let data=source(name);
+    if(name==='app.js'||name==='meeting.js'){
+      // Only add srcset to small images. The zoom viewer and user files always
+      // use the untouched full-resolution src. No changes to the demo tree.
+      const previews=/src="(images\/architects\/[^"]+\.jpg|\$\{esc\((?:project\.photo|asset\.path)\)\})"/g;
+      data=Buffer.from(data.toString().replace(previews,'$& srcset="previews/$1.webp"'));
+    }
     if(name==='llm.js'){
       // GitHub Pages has no server-side /api/config. Keep custom model settings
       // and all model calls intact. Only skip discovery of the shared gateway.
@@ -46,8 +53,9 @@ function build() {
     }
   });
   write('images/desk-icon.svg',fs.readFileSync(path.join(__dirname,'desk-icon.svg')));
+  execFileSync(process.platform==='win32'?'python':'python3',[path.join(__dirname,'previews.py')],{stdio:'inherit'});
   const avatars=fs.readdirSync(path.join(output,'images/architects')).filter(f=>/^[a-z]+\.jpg$/.test(f))
-    .sort().map(f=>'images/architects/'+f);
+    .sort().map(f=>'previews/images/architects/'+f+'.webp');
   const registration=fs.readFileSync(path.join(__dirname,'register.js'));
   const registerName='register.js?v='+digest(registration).slice(0,12);
   new Script(registration.toString(),{filename:'register.js'});
@@ -62,8 +70,8 @@ function build() {
   if(!html.includes(registerName))throw Error('Cannot add Pages cache registration');
   write('index.html',html);
   const worker=fs.readFileSync(path.join(__dirname,'offline-worker.js'),'utf8');
-  const version=createHash('sha256').update(html).update(worker);
-  for(const name of [...shell.filter(f=>f.startsWith('images/')),...avatars]){
+  const version=createHash('sha256').update(html).update(worker).update(fs.readFileSync(path.join(__dirname,'previews.py')));
+  for(const name of [...shell.filter(f=>f.startsWith('images/')),...avatars.map(f=>f.slice('previews/'.length,-'.webp'.length))]){
     version.update(name).update(digest(fs.readFileSync(path.join(output,name))));
   }
   const release=version.digest('hex').slice(0,16);

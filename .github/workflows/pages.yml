@@ -20,7 +20,10 @@ jobs:
         with:
           persist-credentials: false
       - run: node demo/complete-cases.cjs && git diff --exit-code -- demo/data.js
-      - run: node scripts/build-site.cjs
+      - name: Build the site and lightweight image previews
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/preview_lib" --no-deps --only-binary=:all: --require-hashes -r scripts/requirements.txt
+          PYTHONPATH="$RUNNER_TEMP/preview_lib" node scripts/build-site.cjs
       - run: node --test tests/*.test.cjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

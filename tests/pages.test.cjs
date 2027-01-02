@@ -21,6 +21,9 @@ test('V2 loads every upstream JS and CSS dependency in order with a matching con
     if(name==='register.js')continue;
     if(name==='llm.js'){
       assert.equal(text(name).replace(" && !location.hostname.endsWith('.github.io')",''),text(name,'demo'));
+    }else if(name==='app.js'||name==='meeting.js'){
+      assert.match(text(name),/ srcset="previews\//);
+      assert.equal(text(name).replace(/ srcset="previews\/[^"]+\.webp"/g,''),text(name,'demo'));
     }else assert.equal(text(name),text(name,'demo'));
   }
   assert.equal(text('markdown-it.LICENSE'),text('markdown-it.LICENSE','demo'));
@@ -49,6 +52,7 @@ test('All 48 cases, covers and referenced project images match the repository',(
     for(const group of ['gallery','drawings','diagrams','maps'])for(const item of row[group]||[]){
       assert.match(item.path,/^images\/projects\//);
       assert.ok(file(item.path).equals(file(item.path,'demo')),item.path);
+      assert.equal(file('previews/'+item.path+'.webp').subarray(8,12).toString(),'WEBP');
       assets.add(item.path);
     }
   }
