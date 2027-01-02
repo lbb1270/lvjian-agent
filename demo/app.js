@@ -330,6 +330,9 @@ function talkDesk(){
 }
 function readingPanel(){
   const [lead, ...more] = peopleReadings[who];
+  // A local PDF can open in the current tab even with the download attribute.
+  const localBook = location.protocol === 'file:';
+  const bookAction = localBook ? 'target="_blank" rel="noopener noreferrer"' : 'download="绿建大师-建筑师拓展阅读.pdf"';
   const options = ids.map(id => `<option value="${esc(id)}"${id === who ? ' selected' : ''}>${esc(roles[id].name)}</option>`).join('');
   const source = item => `<div class="reading-source">${out(item.url,readingSource(item))}</div>
       <p class="reading-reference">${esc(item.reference)}</p>`;
@@ -368,7 +371,7 @@ function readingPanel(){
         </article>`).join('')}
         <footer class="reading-note">
           <p>本栏为公开资料的中文转述。引用原话时，请核对所附原文。</p>
-          <a class="link" data-act="reading-book" href="architect-readings.pdf" download="绿建大师-建筑师拓展阅读.pdf">${icon('save')} 下载全部 ${ids.length} 组（PDF）</a>
+          <a class="link" data-act="reading-book" href="architect-readings.pdf" ${bookAction}>${icon(localBook?'external':'save')} ${localBook?'打开':'下载'}全部 ${ids.length} 组（PDF）</a>
         </footer>
       </details>
     </div>
